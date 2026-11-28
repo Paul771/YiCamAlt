@@ -1,12 +1,48 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": "v1.1",
-  "phases": [],
+  "milestone": "v1.1 — Управление камерой и медиа",
+  "phases": [
+    {
+      "number": "8",
+      "name": "Запись live-стрима в MP4",
+      "status": "pending"
+    },
+    {
+      "number": "9",
+      "name": "Локальные уведомления о событиях",
+      "status": "pending"
+    },
+    {
+      "number": "10",
+      "name": "Grid 2×2 (мультикамерный обзор)",
+      "status": "pending"
+    },
+    {
+      "number": "11",
+      "name": "Командный канал (RE) + PTZ и настройки камеры",
+      "status": "pending"
+    },
+    {
+      "number": "12",
+      "name": "Talk-back (двусторонний звук)",
+      "status": "pending"
+    },
+    {
+      "number": "13",
+      "name": "RTSP-источники (вариант A)",
+      "status": "pending"
+    },
+    {
+      "number": "14",
+      "name": "Телефон как камера (вариант B, optional)",
+      "status": "pending"
+    }
+  ],
   "next": {
-    "command": "/gsd-discuss-phase",
-    "label": "Discuss the first phase",
-    "reason": "Project initialized — plan your first phase"
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 7 · executing"
   },
-  "updated_at": "2026-11-28T11:57:40.779Z"
+  "updated_at": "2026-11-28T15:41:40.202Z"
 }
