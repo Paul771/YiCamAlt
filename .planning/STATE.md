@@ -2,15 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Управление камерой и медиа
+current_phase: 8
+current_phase_name: "первая из 7 фаз v1.1: Phases 8-14"
 status: planning
-last_updated: "2026-11-28T13:06:00.000Z"
+stopped_at: Phase 8 context gathered
+last_updated: "2026-11-28T14:07:16.472Z"
 last_activity: 2026-11-28
+last_activity_desc: "создан roadmap v1.1: 7 фаз, 21/21 требований замаплены (coverage 100%)"
+state_head: 732c25bdf46da1f094fb15317d38454db0a8819d
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
-  percent: 0
 ---
 
 # Project State
@@ -89,9 +93,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-28
-Stopped at: Roadmap v1.1 создан (ROADMAP.md, STATE.md, REQUIREMENTS.md traceability) — готов к планированию Phase 8
-Resume file: None
+Last session: 2026-11-28T14:07:16.432Z
+Stopped at: Phase 8 context gathered
+Resume file: .planning/phases/08-zapis-live-strima-v-mp4/08-CONTEXT.md
 
 ## Operator Next Steps
 
