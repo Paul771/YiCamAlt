@@ -36,10 +36,17 @@ Milestone v1.1 «Управление камерой и медиа» довод�
 **Plans**: 5 plans
 
 Plans:
+**Wave 1**
 - [ ] 08-01-PLAN.md — Recording engine: RecordingTap (passive drop-oldest tee) + Mp4Recorder (media-recorder thread, MuxerSink seam) + NalUtils.toAvcc; one-file-per-generation JVM contract (REC-02)
 - [ ] 08-02-PLAN.md — RecordingStore: two-phase MediaStore port (Movies/YiCamAlt, IS_PENDING/finalize/abort) + RecordingSpec (REC-01 storage)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 08-03-PLAN.md — RecordingCoordinator (session-scoped lifecycle, D-02..D-05) + LiveViewModel wiring (toggle, UI state, saved event)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 08-04-PLAN.md — REC UI: кнопка в ряду оверлея, красная точка + счётчик, тост с открытием в плеере (D-06/D-07/D-08)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 08-05-PLAN.md — GRACE-доки (threading addendum, граф, верификация, PROJECT_STATUS) + Mi 9: Annex-B/AVCC probe и device-дриллы REC-01/REC-02
 
 ### Phase 9: Локальные уведомления о событиях
