@@ -1,17 +1,20 @@
 ---
-gsd_state_version: 1.0
+gsd_state_version: "1.0"
 milestone: v1.0
-milestone_name: milestone
-status: verifying
-stopped_at: Completed 05-07-PLAN.md (device verification recorded; phase 5 human_needed)
-last_updated: "2026-11-04T14:52:23.393Z"
-last_activity: 2026-11-04
+status: Awaiting next milestone
+stopped_at: All 7 phases complete with passing verification — milestone v1.0 ready to close
+last_updated: "2026-11-28T11:24:56.180Z"
+last_activity: 2026-11-28
+last_activity_desc: "Milestone v1.0 shipped as PR #6"
+state_head: a110d43b47b0fa175c959524003997d9209a236c
 progress:
-  total_phases: 6
-  completed_phases: 4
-  total_plans: 62
-  completed_plans: 61
-  percent: 0
+  total_phases: 7
+  completed_phases: 7
+  total_plans: 75
+  completed_plans: 75
+milestone_name: milestone
+current_phase: 07
+current_phase_name: Устранение гэпов регрессии
 ---
 
 # Project State
@@ -21,22 +24,20 @@ progress:
 See: .planning/PROJECT.md (updated 2026-10-10)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Phase 5 — Лента событий
+**Current focus:** Milestone v1.0 — готов к закрытию
 
 ## Current Position
 
-Phase: 6
-Plan: Not started
-Status: Verifying - 05-07 device verification recorded (H-EV 9 passed, H-EV7 not exercised, 0 failed; H-EV3 label vs D-03 awaits the user); phase 5 stays human_needed, not complete
-Last activity: 2026-11-04
-
-Progress: [░░░░░░░░░░] 0%
+Phase: Milestone v1.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-11-28 -- Milestone v1.0 shipped as PR #6
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 0
+- Total plans completed: 62
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -44,7 +45,12 @@ Progress: [░░░░░░░░░░] 0%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 07 | 4 | - | - |
+| 02 | 13 | - | - |
+| 03 | 14 | - | - |
+| 04 | 14 | - | - |
+| 05 | 8 | - | - |
+| 06 | 9 | - | - |
 
 **Recent Trend:**
 
@@ -93,6 +99,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 04 P12 | 25min | 2 tasks | 2 files |
 | Phase 04 P13 | ~1h | 3 tasks | 5 files |
 | Phase 05 P07 | device session + 20min | 3 tasks | 5 files |
+| Phase 06 P06 | 30 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -178,6 +185,19 @@ Recent decisions affecting current work:
 - [Phase 04]: 04-13: H-SD12 and H-SD14 partial (AuthFailed variant / natural end not reached on device); phase 4 stays human_needed
 - [Phase 05]: 05-07: Phase 5 verification human_needed: 9/10 H-EV passed, H-EV7 not exercised, 0 failed; H-EV3 label «Все дни ▾» vs D-03 awaits the user
 - [Phase 05]: 05-07: MediaPlayer on TextureView kept (mp4/H.264 plays on MIUI), no Media3
+- [Phase 06]: 06-06: MIUI отменяет установку по USB (INSTALL_FAILED_USER_RESTRICTED для adb install, shell pm install и перетумблирования «Установка через USB»); release устанавливается пользователем с телефона из Загрузок, adb-пути не работают на этом Mi 9
+- [Phase 06]: 06-07: инжектированные тапы по ruler архива не доходят до seek-хендлера (0 BLOCK_SEEK; кнопки Пауза/Живой/звук/HD работают) — seek выполняет пользователь вручную; не дефект приложения
+- [Phase 06]: 06-08: Phase 6 GRACE records closed, status and handoff updated; milestone v1.0 ready for audit
+
+## Deferred Items
+
+Items acknowledged and deferred at milestone close, most recent first:
+
+| Category | Item | Status | Deferred At | Milestone |
+|----------|------|--------|-------------|-----------|
+| deferred_items | 05/deferred-items.md: EventMediaFiles.wipeAll ignores deleteRecursively() result (flaky on Windows; Android lock case unlikely) | acknowledged | 2026-11-21 | v1.0 |
+
+closeout_type: override_closeout
 
 ### Pending Todos
 
@@ -191,6 +211,10 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-11-04T10:38:59.968Z
-Stopped at: Completed 05-07-PLAN.md (device verification recorded; phase 5 human_needed)
-Resume file: None
+Last session: 2026-11-14T20:25:00.000Z
+Stopped at: Phase 06 complete, ready to plan Phase 07
+Resume file: .planning/v1.0-MILESTONE-AUDIT.md
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone

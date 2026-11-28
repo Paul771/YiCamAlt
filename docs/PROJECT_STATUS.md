@@ -1,24 +1,57 @@
 # YiCamAlt — Текущее состояние проекта
 
-> Дата: 2026-10-31
+> Дата: 2026-11-14
 > Формат: Markdown-снимок состояния для быстрой ориентации.
 > Канонические GRACE-артефакты: `docs/*.xml` (requirements, technology, development-plan, verification-plan, knowledge-graph, operational-packets).
 
 ---
 
-## 0. Текущий фокус (2026-10-31)
+## 0. Текущий фокус (2026-11-15)
 
 План и статус передаются на другую машину **только через Git**. Точка входа для агента на новом компьютере: `HANDOFF.md` (bootstrap, список загрузок, проверки окружения) + этот файл.
 
 | Параметр | Значение |
 |---|---|
-| Репозиторий | `https://github.com/Paul771/YiCamAlt`, ветка `master`, Git LFS для `_apk/`; работа фазы 4 — ветка `gsd/phase-4-sd-archive` |
-| Текущий фокус | **GSD Phase 4 (04-sd-archive): implemented, device verification pending** — архив SD-карты на экране камеры реализован и проверен только на JVM (планы 04-00…04-07, GRACE-синхронизация 04-08); проверка на телефоне — план 04-09 по `04-HUMAN-UAT.md` (H-SD1…H-SD10, все pending) |
-| Планы GSD | `.planning/phases/04-sd-archive/` (текущая фаза); фаза 3 — `.planning/phases/03-live-view/` (`03-HUMAN-UAT.md`: 7 passed, 2 partial); фаза 2 — `.planning/phases/02-p2p/`; фаза 1 — `.planning/phases/01-secrets-camera-list/` |
-| Инструкция | `INSTRUCTIONS.md` — эмулятор, mitmproxy, CA, установка APK, диагностика |
-| Устройство | физический телефон Mi 9 по USB; эмулятор не нужен (VT-x выключен в BIOS, см. 0.2) |
-| Блокер | для проверки SD-01…SD-04 нужна камера с microSD-картой, на которой есть записи: в TNP-камере «Спальня» карты нет (tfstat=5), TUTK-камера на пробе 04-04 была недоступна |
-| Следующий шаг | вставить microSD в камеру и дать ей писать не меньше часа, затем план 04-09 на телефоне: H-SD1…H-SD10; H-SD6 («Нет SD-карты») можно проверить на TNP-камере уже сейчас |
+| Репозиторий | `https://github.com/Paul771/YiCamAlt`, ветка `master`, Git LFS для `_apk/`; работа фазы 7 — ветка `gsd/phase-7-fixes` |
+| Текущий статус | **GSD Phase 7 (07-regression-fixes): implemented, release 1.0.2 ready** — исправлен звук live TNP (нативный ADTS декодер KEY_IS_ADTS=1), авто-прыжок на начало записи при выборе даты в календаре архива (H-R9), устранено заикание слайдшоу SD-архива (емкость FrameQueue увеличена с 8 до 48); versionCode 10002, versionName 1.0.2 |
+| Планы GSD | Фаза 7 — `.planning/phases/07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
+| Сборка релиза | Инструкция в `docs/RELEASE.md`. Ключ подписи хранится вне репозитория (в `%USERPROFILE%\.yicamalt\`), пароли в Git не попадают; резервная копия делается пользователем |
+| Устройство | Физический телефон Xiaomi Mi 9 по USB; эмулятор не нужен |
+| Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6) |
+| Следующий шаг | Собрать релизный APK 1.0.2 из чистого клона (`tools/clean-clone-build.ps1`), проверить чекером (`tools/check-release-apk.ps1`), установить на Xiaomi Mi 9 и выполнить верификацию |
+
+### 0.11 GSD Phase 7: регрессионные исправления и релиз 1.0.2 (2026-11-15)
+
+Устранены дефекты и реализованы улучшения по результатам UAT-тестирования релиза 1.0.1 на Xiaomi Mi 9:
+1. **Звук live на TNP («Спальня», H-R3 / LIVE-06):** в `AudioPipeline.kt` на sink передаются полные ADTS AAC фреймы (включая 7-байтный заголовок ADTS), а в `AacDecoder.kt` декодер `MediaCodec` сконфигурирован с `KEY_IS_ADTS = 1` без `csd-0`. Это устранило подмену звука тишиной (`isLongTimeZoreData`) декодером `c2.android.aac.decoder` в Android 10+.
+2. **Автоматический переход к записи при выборе даты (H-R9 / SD-02):** в `ArchiveCoordinator.selectDay(day)` при выборе прошедшей даты (или сегодняшней в режиме архива) координатор автоматически выполняет `seekNow(segs.first().startMs)`, позиционируя линейку и курсор сразу на начало первого интервала записи за этот день.
+3. **Плавность архива SD (H-R10 / EVT-04):** в `VideoDecoder.kt` и `DecoderPolicy.kt` емкость очереди `QUEUE_CAPACITY` увеличена с 8 до 48 кадров (`holdCapacity` до 96). Устранены ложные переполнения очереди при UDP-всплесках чтения SD-карты, приводящие к постоянному сбросу пайплайна и показу кадров «раз в 1-3 сек».
+4. **Версия 1.0.2:** в `app/build.gradle.kts` установлены `versionCode = 10002` и `versionName = "1.0.2"`.
+
+### 0.10 GSD Phase 7: регрессионные исправления и релиз 1.0.1 (2026-11-14)
+
+Устранены 3 функциональных гэпа и сопутствующие замечания по результатам регрессии майлстоуна v1.0:
+1. **Звук live на TNP («Спальня», H-R3 / LIVE-06):** в `AacDecoder.kt` тип содержимого `AudioTrack` изменён на `AudioAttributes.CONTENT_TYPE_MUSIC` (ранее `CONTENT_TYPE_SPEECH`), что обошло платформенный дефект MIUI на Xiaomi Mi 9, направлявший mono-звук в разговорный динамик earpiece. Добавлен учёт счётчиков `pcmBytesWritten` и `pcmBytesDropped`.
+2. **Индекс архива SD на TUTK («YI Home Camera», H-R9 / SD-01):** в `TutkCameraLink.kt` размер буфера `IOCTRL_BUF_SIZE` увеличен с 1024 до 8192 байт. Ответы 793 с большим количеством 12-байтных интервалов больше не усекаются, исключена ошибка `AV_ER_BUFTOOSMALL` и сбой `LIST_FAILED`.
+3. **Плавность архива из событий (H-R10 / EVT-04):** в `FrameAssembler.kt` реализован алгоритм `recoverGap()` (`GAP_TOLERANCE = 3`, `MAX_SKIP_GAP = 30`). При потере P-кадра в UDP-потоке сборщик больше не замирает на 3–5 секунд до ключевого кадра, а сразу пропускает потерянный кадр и выдаёт готовую цепочку кадров в декодер. В `PlaybackController.kt` добавлен сброс видеотракта `port.resetPipeline()` при перемотке и переходе по `openAt()`.
+4. **Выбор даты в календаре (H-R8/9):** в `CalendarGrid.kt` свойство `DayCell.enabled` установлено в `!date.isAfter(today)`, в `ArchiveCoordinator.selectDay` разрешён выбор любой прошедшей даты до сегодняшней, что позволяет просматривать архивы за вчера и ранее даже при отсутствии предварительных точек.
+5. **Relay SD default (LIVE-07):** подтверждено тестами и реализацией, что при подключении через Relay качество по умолчанию выбирается как SD.
+6. **Версия 1.0.1:** в `app/build.gradle.kts` установлены `versionCode = 10001` и `versionName = "1.0.1"`.
+
+### 0.9 GSD Phase 6: релизная сборка и финальная регрессия (2026-11-14)
+
+Подписанный релизный APK 1.0.0 (versionCode 10000, ARM64/ARMv7, R8 выключен по D-02) собирается одной командой:
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleRelease`.
+Ключ PKCS#12 создаётся скриптом `tools/new-release-key.ps1` вне репозитория. Сборка валидируется чекером `tools/check-release-apk.ps1`
+(v2/v3 схемы подписи, один signer, 8/8 вендорских библиотек, versionCode 10000) и собирается из чистого клона в TEMP скриптом `tools/clean-clone-build.ps1`.
+Новый инструментальный модуль: **M-RELEASE-BUILD** (`tools/new-release-key.ps1`, `tools/check-release-apk.ps1`, `tools/clean-clone-build.ps1`, `docs/RELEASE.md`).
+
+Релизная сборка установлена на Xiaomi Mi 9 (H-R1). Проведена финальная регрессия v1-сценариев H-R2..H-R14:
+- Подтверждены: список камер (H-R2), live LAN TUTK со звуком (H-R4), аппаратные кодеки H.264 (H-R5), архив SD на TNP (H-R8), лента событий и клипы (H-R10), параллельный просмотр с официальным Yi Home (H-R11), фоновый режим и возврат (H-R12), 15+ минут непрерывного LAN-стрима (H-R13).
+- Удалённый просмотр проверен через мобильную точку доступа (hotspot): обе камеры («Спальня» TNP и «YI Home Camera» TUTK) успешно показывают видеопоток через Relay (H-R6, H-R7).
+- Logcat релизной сборки (7327 строк): 0 строк `[BLOCK_` (вызовы логирования отсутствуют); зафиксировано 1 системное предупреждение аудита SELinux на `ioctl` вендорной библиотеки TUTK (`iotc_sktaskmgr`).
+- Зафиксированы гэпы H-R3 (звук TNP), H-R9 (индекс архива TUTK) и косметика календаря/плавности.
+
 
 ### 0.8 GSD Phase 4: архив SD-карты (2026-10-31)
 
@@ -277,7 +310,7 @@ fb0332e  knowledge-graph sync
   `java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain <tasks>`
 - **AppLocker блокирует нативные `.exe` в user-writable путях** → только `C:\Windows` и `C:\Windows\Temp`; `C:\Program Files` не writable (нет админа).
 - **`C:\Windows\Temp` имеет жёсткие ACL** → ломает `toRealPath()` у javac; ACL нельзя менять.
-- **Axiom JDK `cacerts` неполный** → весь Java HTTPS требует кастомный truststore (Kaspersky MITM CA в `C:/Users/pvanyushkin/Android/Sdk/cacerts.jks`).
+- **Axiom JDK `cacerts` неполный** → весь Java HTTPS требует кастомный truststore (Kaspersky MITM CA в `$env:USERPROFILE/Android/Sdk/cacerts.jks`).
 - **Симлинки требуют админа; junction — нет** → junction для редиректа директорий.
 - **aapt2** должен физически лежать в `C:\Windows\Temp` (AppLocker) — берётся из Maven-артефакта AGP (Gradle cache), не из build-tools.
 - **HttpLoggingInterceptor** редактирует Authorization-заголовок в `██` (U+2588), не `<redacted>`.
@@ -285,16 +318,16 @@ fb0332e  knowledge-graph sync
 ### Рабочий вызов Gradle
 ```bash
 JAVA_HOME="C:/Program Files/Axiom/AxiomJDK-Pro-17-Full"
-java -Djavax.net.ssl.trustStore=C:/Users/pvanyushkin/Android/Sdk/cacerts.jks \
-     -Djavax.net.ssl.trustStorePassword=changeit \
+java -Djavax.net.ssl.trustStore=$USERPROFILE/Android/Sdk/cacerts.jks \
+     -Djavax.net.ssl.trustStorePassword="$TRUSTSTORE_PASS" \
      -Djavax.net.ssl.trustStoreType=JKS \
      -cp "gradle/wrapper/gradle-wrapper.jar" \
      org.gradle.wrapper.GradleWrapperMain <tasks>
 ```
-`GRADLE_USER_HOME=C:/Users/pvanyushkin/.gradle`
+`GRADLE_USER_HOME=$USERPROFILE/.gradle`
 
 ### SDK layout
-- Primary: `C:\Users\pvanyushkin\Android\Sdk` (platforms, platform-tools, cmdline-tools, licenses, cacerts.jks)
+- Primary: `%USERPROFILE%\Android\Sdk` (platforms, platform-tools, cmdline-tools, licenses, cacerts.jks)
 - `build-tools` junction → `C:\Windows\Temp\AndroidSdk\build-tools`
 - aapt2 junction: `C:\Windows\Temp\gradle\caches\transforms-3\...\aapt2-8.2.2-10154469-windows` → `C:\Windows\Temp\aapt2dir`
 

@@ -7,6 +7,11 @@ local.properties
 captures/
 .cxx
 .venv/
+# GSD runtime lock: holds a PID and session id, machine/session-local by design
+.planning/milestone.lock
+# JVM crash dumps from a failed Gradle daemon — machine-local only
+hs_err_pid*.log
+replay_pid*.log
 
 # Vendor binaries and reverse-engineering output: local only, never in this public repo
 _apk/
@@ -21,6 +26,8 @@ app/src/main/jniLibs/
 auth_log.txt
 
 # SEC-03: vendor binaries, RE output, captures, local agent state
+# Scratchpad for device-verification evidence (pulled APKs, uids, screenshots): value-free only, never in Git
+.tmp/
 *.apk
 *.apks
 *.apkm
@@ -40,3 +47,10 @@ _jadx/
 diag_log.txt
 diag_log.txt.1
 .claude/
+# Release signing key and its properties live outside the repo (GSD Phase 6, D-01)
+*.jks
+*.keystore
+*.p12
+*.pfx
+release-signing.properties
+keystore.properties
