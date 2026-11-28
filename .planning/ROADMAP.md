@@ -33,7 +33,14 @@ Milestone v1.1 «Управление камерой и медиа» довод�
   1. Пользователь нажимает запись на live-экране — появляется индикатор REC; после остановки MP4 лежит в Movies/YiCamAlt через MediaStore и сразу открывается в плеере
   2. Запись переживает reset декодера и переключение HD↔SD в середине: одна генерация = один валидный воспроизводимый файл, испорченных MP4 не остаётся
   3. Включённая запись не влияет на live: видео и звук не замирают и не деградируют — tap пассивный (drop-oldest), muxing не блокирует конвейер и потоки P2P-чтения
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+- [ ] 08-01-PLAN.md — Recording engine: RecordingTap (passive drop-oldest tee) + Mp4Recorder (media-recorder thread, MuxerSink seam) + NalUtils.toAvcc; one-file-per-generation JVM contract (REC-02)
+- [ ] 08-02-PLAN.md — RecordingStore: two-phase MediaStore port (Movies/YiCamAlt, IS_PENDING/finalize/abort) + RecordingSpec (REC-01 storage)
+- [ ] 08-03-PLAN.md — RecordingCoordinator (session-scoped lifecycle, D-02..D-05) + LiveViewModel wiring (toggle, UI state, saved event)
+- [ ] 08-04-PLAN.md — REC UI: кнопка в ряду оверлея, красная точка + счётчик, тост с открытием в плеере (D-06/D-07/D-08)
+- [ ] 08-05-PLAN.md — GRACE-доки (threading addendum, граф, верификация, PROJECT_STATUS) + Mi 9: Annex-B/AVCC probe и device-дриллы REC-01/REC-02
 
 ### Phase 9: Локальные уведомления о событиях
 **Goal**: Пользователь узнаёт о новых событиях камеры без открытия приложения — локальным опросом облачной ленты (без vendor push), с управлением на каждую камеру и тихими часами.
@@ -116,7 +123,7 @@ Milestone v1.1 «Управление камерой и медиа» довод�
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 8. Запись live-стрима в MP4 | v1.1 | 0/TBD | Not started | - |
+| 8. Запись live-стрима в MP4 | v1.1 | 0/5 | Not started | - |
 | 9. Локальные уведомления о событиях | v1.1 | 0/TBD | Not started | - |
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/TBD | Not started | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 0/TBD | Not started | - |
