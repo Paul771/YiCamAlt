@@ -94,13 +94,33 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (заполняется roadmap'ом) | — | Pending |
+| REC-01 | Phase 8 | Pending |
+| REC-02 | Phase 8 | Pending |
+| NOTF-02 | Phase 9 | Pending |
+| NOTF-03 | Phase 9 | Pending |
+| NOTF-04 | Phase 9 | Pending |
+| NOTF-05 | Phase 9 | Pending |
+| DEBT-01 | Phase 9 | Pending |
+| GRID-01 | Phase 10 | Pending |
+| GRID-02 | Phase 10 | Pending |
+| DEBT-02 | Phase 10 | Pending |
+| CTRL-03 | Phase 11 | Pending |
+| CTRL-04 | Phase 11 | Pending |
+| CTRL-05 | Phase 11 | Pending |
+| CTRL-06 | Phase 11 | Pending |
+| TB-01 | Phase 12 | Pending |
+| TB-02 | Phase 12 | Pending |
+| RTSP-01 | Phase 13 | Pending |
+| RTSP-02 | Phase 13 | Pending |
+| RTSP-03 | Phase 13 | Pending |
+| RTSP-04 | Phase 13 | Pending |
+| PHCAM-01 | Phase 14 (optional) | Pending |
 
 **Coverage:**
 - v1 requirements: 21 total
-- Mapped to phases: 0
-- Unmapped: 21 ⚠️ (roadmap заполнит)
+- Mapped to phases: 21 (100%)
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-11-28*
-*Last updated: 2026-11-28 after initial definition*
+*Last updated: 2026-11-28 — traceability заполнена roadmap'ом v1.1 (Phases 8-14)*

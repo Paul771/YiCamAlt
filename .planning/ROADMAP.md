@@ -1,57 +1,142 @@
 # Roadmap: YiCamAlt
 
+## Overview
+
+Milestone v1.1 «Управление камерой и медиа» доводит YiCamAlt до полноценной замены официального приложения: запись live-стрима в MP4, локальные уведомления о событиях, сетка 2×2, PTZ-джойстик и настройки камеры (IR/LED) по реальному захваченному протоколу, двусторонний звук (talk-back) и новый класс источников — RTSP-камеры (старый телефон / внешние камеры), с опциональным встроенным режимом «камера» на старом телефоне. Порядок фаз продиктован неизвестными, а не ценностью фич: zero-RE фазы (запись, уведомления, grid) идут первыми и держат темп релиза, capture-зависимые (PTZ/настройки, talk-back) — после одного общего mitm/pcap/dex-захвата, независимый транспорт (RTSP) и опциональный вариант B — последними. Обоснование формы — `.planning/research/SUMMARY.md` (Implications for Roadmap, Research Flags, Pitfalls).
+
 ## Milestones
 
-- ✅ **v1.0 MVP** — Phases 1-7 (shipped 2026-11-21) — 75 plans, all verified on Xiaomi Mi 9
+- ✅ **v1.0 MVP** — Phases 1-7 (shipped 2026-11-21): 75 plans, UAT на Xiaomi Mi 9, подписанный релиз 1.0.2. Архив: `.planning/milestones/` (`v1.0-ROADMAP.md`, `v1.0-REQUIREMENTS.md`, `v1.0-phases/`, `v1.0-MILESTONE-AUDIT.md`); итоги — `.planning/MILESTONES.md`. Backlog 999.1/999.2 закрыт 2026-11-18/19.
+- 🚧 **v1.1 Управление камерой и медиа** — Phases 8-14 (in progress, started 2026-11-28)
 
 ## Phases
 
-<details>
-<summary>✅ v1.0 MVP (Phases 1-7) — SHIPPED 2026-11-21</summary>
+**Phase Numbering:**
+- Integer phases (8, 9, 10, ...): плановая работа v1.1 — нумерация продолжается после v1.0, закончившейся на Phase 7
+- Decimal phases (N.1, N.2): срочные вставки через `/gsd-phase --insert`, между соседними integer-фазами
 
-- [x] Phase 1: Секреты и реальный список камер — 13/13 plans, complete
-- [x] Phase 2: Нативный P2P и первый кадр — 13/13 plans, complete
-- [x] Phase 3: Полноценный live-view — 14/14 plans, complete
-- [x] Phase 4: Архив SD-карты — 14/14 plans, complete
-- [x] Phase 5: Лента событий — 8/8 plans, complete
-- [x] Phase 6: Релизная сборка и проверка на телефоне — 9/9 plans, complete
-- [x] Phase 7: Устранение гэпов регрессии — 4/4 plans, complete
+- [ ] **Phase 8: Запись live-стрима в MP4** - Кнопка/индикатор REC, MediaMuxer, файл в Movies/YiCamAlt, один файл на генерацию; threading-аддендум конвейера
+- [ ] **Phase 9: Локальные уведомления о событиях** - WorkManager 2.9.1 polling ≥15 мин, per-camera тумблеры и тихие часы, MIUI-онбординг; техдолг EventMediaFiles.wipeAll
+- [ ] **Phase 10: Grid 2×2 (мультикамерный обзор)** - До 4 камер одновременно, caps-probe деградация, одна активная аудио-плитка; Robolectric-тесты ViewModel
+- [ ] **Phase 11: Командный канал (RE) + PTZ и настройки камеры** - Один mitm/pcap/dex-захват → PTZ-джойстик и IR/LED по реальному протоколу; `v8/device/control` подтверждается или удаляется
+- [ ] **Phase 12: Talk-back (двусторонний звук)** - Push-to-talk half-duplex с приглушением downlink, RECORD_AUDIO flow; потребляет захват Phase 11
+- [ ] **Phase 13: RTSP-источники (вариант A)** - RTSP-камеры как новый CameraLink: отдельная таблица rtsp_sources + Migration(3,4), live/снапшот/плитки grid
+- [ ] **Phase 14: Телефон как камера (вариант B, optional)** - Встроенный режим «камера» на старом телефоне публикует RTSP, потребляемый Phase 13; запускается только если спрос остался
 
-**Shipped:**YiCamAlt — альтернативный Android-клиент камер Yi Home / Yi Dome без подписки.
-Полный путь: логин и список камер → P2P-соединение → live-view → архив SD → лента событий →
-подписанный релиз. Верификация на физическом Xiaomi Mi 9: UAT фаз 2–6 закрыты, security audit
-всех фаз `threats_open: 0`, unit suite 1111/0.
+## Phase Details
 
-**Archive:** `.planning/milestones/v1.0-ROADMAP.md`, `.planning/milestones/v1.0-REQUIREMENTS.md`,
-`.planning/milestones/v1.0-phases/`, `.planning/milestones/v1.0-MILESTONE-AUDIT.md`.
-Summary: `.planning/MILESTONES.md`.
+### Phase 8: Запись live-стрима в MP4
+**Goal**: Пользователь записывает текущий live-просмотр в MP4 одним нажатием — без риска сломать видеоконвейер и без порчи файлов при смене качества.
+**Depends on**: Nothing (первая фаза v1.1, строится на конвейере v1.0); общий threading-аддендум конвейера входит в эту фазу и обязателен до кода остальных v1.1-фаз (Pitfall 9)
+**Requirements**: REC-01, REC-02
+**Success Criteria** (what must be TRUE):
+  1. Пользователь нажимает запись на live-экране — появляется индикатор REC; после остановки MP4 лежит в Movies/YiCamAlt через MediaStore и сразу открывается в плеере
+  2. Запись переживает reset декодера и переключение HD↔SD в середине: одна генерация = один валидный воспроизводимый файл, испорченных MP4 не остаётся
+  3. Включённая запись не влияет на live: видео и звук не замирают и не деградируют — tap пассивный (drop-oldest), muxing не блокирует конвейер и потоки P2P-чтения
+**Plans**: TBD
 
-</details>
+### Phase 9: Локальные уведомления о событиях
+**Goal**: Пользователь узнаёт о новых событиях камеры без открытия приложения — локальным опросом облачной ленты (без vendor push), с управлением на каждую камеру и тихими часами.
+**Depends on**: Нет жёсткой зависимости от Phase 8; порядок исполнения 8 → 9
+**Requirements**: NOTF-02, NOTF-03, NOTF-04, NOTF-05, DEBT-01
+**Success Criteria** (what must be TRUE):
+  1. Новое облачное событие приносит локальное уведомление в пределах очередного цикла опроса (периодический опрос ≥15 мин, WorkManager, без vendor push)
+  2. На экране настроек уведомлений пользователь включает/выключает события по каждой камере и задаёт тихие часы; в тихие часы уведомления не приходят
+  3. Тап по уведомлению открывает приложение сразу на ленте событий
+  4. Первый запуск ведёт пользователя по настройкам MIUI (автозапуск/батарея), а состояние фонового опроса видно в приложении
+  5. Очистка медиа-кэша событий проверяет результат deleteRecursively() и явным логом сообщает о неудачных удалениях вместо молчаливого игнора (видно в diag-логе)
+**Plans**: TBD
+**UI hint**: yes
 
-## Backlog
+### Phase 10: Grid 2×2 (мультикамерный обзор)
+**Goal**: Пользователь видит до 4 камер одновременно в сетке 2×2 и открывает любую на весь экран; слабое устройство деградирует предсказуемо (меньше плиток / SD-потоки), а не роняет P2P-сессии.
+**Depends on**: Технически строится на supervisor-стеках v1.0; порядок исполнения 10 после 8-9; caps-probe и спайк concurrent-сессий на Mi 9 (вендорские кики `IOTYPE_WATCH_COUNT`) — внутри фазы, до commitment UX
+**Requirements**: GRID-01, GRID-02, DEBT-02
+**Success Criteria** (what must be TRUE):
+  1. Пользователь открывает сетку и видит до 4 камер одновременно в 2×2, все плитки без звука; тап по плитке открывает полноэкранный live той камеры
+  2. На устройстве, где 4 сессии превышают лимиты (инстансы декодера / вендор-сессии), сетка показывает меньше плиток или SD-only потоки с явным состоянием — вместо сломанных/чёрных плиток
+  3. Звук в сетке — одна активная плитка: включение звука на одной плитке глушит остальные (без одновременного аудио)
+  4. Логика grid/ViewModel покрыта Robolectric-тестами, зелёными в JVM-наборе без устройства
+**Plans**: TBD
+**UI hint**: yes
 
-### Phase 999.1: Follow-up — Phase 2 incomplete plans (BACKLOG)
+### Phase 11: Командный канал (RE) + PTZ и настройки камеры
+**Goal**: Пользователь управляет поворотной камерой и настройками (IR-подсветка, LED) по реальному захваченному протоколу; выдуманный эндпоинт `v8/device/control` подтверждается захватом или удаляется.
+**Depends on**: Порядок исполнения после 8-10; RE-тулчейн v1.0 (mitmproxy/apk-mitm/jadx); захват можно готовить параллельно с Phases 8-10
+**Requirements**: CTRL-03, CTRL-04, CTRL-05, CTRL-06
+**Research**: `--research-phase` — план захвата (mitm/pcap/dex) и есть главный результат планирования; payload-таблицы IOCTRL фиксируются в `docs/PROJECT_STATUS.md`
+**Success Criteria** (what must be TRUE):
+  1. На PTZ-камере пользователь держит и ведёт джойстик на live-экране — камера физически поворачивается; при отпускании движение прекращается; на камерах без PTZ джойстик отсутствует
+  2. Из settings-sheet на live-экране пользователь переключает IR-режим auto/on/off — камера видимо меняет ночной режим
+  3. Пользователь переключает статусный LED — диод на камере физически отражает выбранное состояние
+  4. Все команды идут по захваченному реальному каналу: джойстик — in-session IOCTRL, редкие тумблеры — захваченный cloud-эндпоинт, проверенный удалённо на устройстве; временный `POST v8/device/control` подтверждён захватом или удалён из кода
+**Plans**: TBD
+**UI hint**: yes
 
-**Goal:** Close the execution record for Phase 2 plans that ran without a SUMMARY.md
-**Source phase:** 2 (`.planning/phases/02-p2p`)
-**Deferred at:** 2026-11-18 during `/gsd-progress --next` advancement to Phase 07
-**Decision:** user chose [C] Continue and defer to backlog
-**Plans:**
+### Phase 12: Talk-back (двусторонний звук)
+**Goal**: Пользователь говорит в камеру с live-экрана — half-duplex push-to-talk с приглушением нижнего канала (echo-safe).
+**Depends on**: Phase 11 (жёсткая — потребляет захваченный speaker-start IOCTRL и исходящий кодек per-transport)
+**Requirements**: TB-01, TB-02
+**Research**: `--research-phase` — byte-exact захват backchannel-фреймов per-transport (TNP/TUTK); выбор кодека (G.726/AAC/PCM) и решение по вендор-библиотеке (`vendor-natives.sha256` re-pin) следуют из захвата
+**Success Criteria** (what must be TRUE):
+  1. Пользователь держит кнопку push-to-talk на live-экране — голос слышен из динамика камеры; нижний (downlink) звук приглушён, пока кнопка зажата, и возвращается при отпускании
+  2. Отпускание кнопки чисто завершает speak-сессию; повторные циклы «нажал-держал-отпустил» продолжают работать без вендорских киков и зависших сессий
+  3. Первое использование talk-back запрашивает RECORD_AUDIO; при отказе видно понятное состояние с путём повторного запроса; после выдачи разрешения talk-back работает без перезапуска приложения
+**Plans**: TBD
+**UI hint**: yes
 
-- [x] 02-12: device verification of native P2P live — resolved 2026-11-19 by `02-12-SUMMARY.md` (UAT 7/7 pass on Mi 9 with a real TNP camera)
+### Phase 13: RTSP-источники (вариант A)
+**Goal**: Пользователь добавляет внешнюю RTSP-камеру (или старый телефон) по URL и учётным данным и смотрит её в том же приложении: список, live, снапшот, плитка grid.
+**Depends on**: Phase 10 — RTSP-плитки встраиваются в grid и его деградацию; порядок исполнения 12 → 13
+**Requirements**: RTSP-01, RTSP-02, RTSP-03, RTSP-04
+**Research**: lite — спайк «библиотека (rtsp-client-android no-decode) vs in-house клиент» на входе в фазу; RTP/SDP/digest-auth крайние случаи; cleartext policy для пользовательских хостов
+**Success Criteria** (what must be TRUE):
+  1. Пользователь добавляет RTSP-камеру по URL и учётным данным; учётные данные хранятся зашифрованно
+  2. RTSP-камера появляется в списке рядом с Yi-камерами, и её live воспроизводится тем же плеером/конвейером, что и у P2P-камер
+  3. RTSP-источники переживают refresh облачных камер и logout/login — отдельная таблица Room, неразрушающая миграция
+  4. RTSP-камера делает снапшоты и участвует в grid; неподдерживаемые для неё возможности (PTZ, архив, talk-back) дают понятный отказ вместо сломанного экрана
+**Plans**: TBD
+**UI hint**: yes
 
-**Outstanding:** none. Resolved on device 2026-11-19; `02-HUMAN-UAT.md` and
-`02-VERIFICATION.md` were canonicalized and Phase 2 closed.
+### Phase 14: Телефон как камера (вариант B, optional)
+**Goal**: Старый телефон с приложением в режиме «камера» отдаёт RTSP-поток, который другое устройство добавляет как обычный RTSP-источник — end-to-end «телефон как камера» без нового клиентского кода.
+**Depends on**: Phase 13 (жёсткая — путь потребления Variant A уже готов); OPTIONAL — запускается только если после Phase 13 спрос остался непокрытым
+**Requirements**: PHCAM-01
+**Research**: `--research-phase`, если фаза запускается — координаты RTSP-сервер-артефакта (StreamPack/RootEncoder/in-house), правила FGS/target-34, ограничения телефона-донора (MIUI, батарея)
+**Success Criteria** (what must be TRUE):
+  1. На телефоне-доноре пользователь включает режим «камера» (только при видимом приложении — FGS/target-34) и видит превью и RTSP-адрес для ввода на другом устройстве
+  2. Другой телефон с YiCamAlt добавляет этот поток как обычный RTSP-источник и смотрит live с донора — end-to-end, без изменений клиентского кода
+  3. Пока приложение донора видно, поток стабильно публикуется; выключение режима чисто завершает RTSP-сервер и поток
+**Plans**: TBD
+**UI hint**: yes
 
-### Phase 999.2: Follow-up — Phase 7 incomplete plans (BACKLOG)
+## Progress
 
-**Goal:** Close the execution record for Phase 7 plans that ran without a SUMMARY.md
-**Source phase:** 7 (`.planning/phases/07-regression-fixes`)
-**Deferred at:** 2026-11-18 during `/gsd-progress --next` advancement
-**Decision:** user chose [C] Continue and defer to backlog
-**Plans:**
+**Execution Order:** 8 → 9 → 10 → 11 → 12 → 13 → 14 (Phase 14 optional — решение пользователя после Phase 13)
 
-- [x] 07-04: version 1.0.1 bump, clean-clone release build, device regression re-check — resolved 2026-11-18 by `07-04-SUMMARY.md` (status: halted at human gate), later closed by Phase 7 UAT on 2026-11-18
+| Phase | Milestone | Plans Complete | Status | Completed |
+|-------|-----------|----------------|--------|-----------|
+| 8. Запись live-стрима в MP4 | v1.1 | 0/TBD | Not started | - |
+| 9. Локальные уведомления о событиях | v1.1 | 0/TBD | Not started | - |
+| 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/TBD | Not started | - |
+| 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 0/TBD | Not started | - |
+| 12. Talk-back (двусторонний звук) | v1.1 | 0/TBD | Not started | - |
+| 13. RTSP-источники (вариант A) | v1.1 | 0/TBD | Not started | - |
+| 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
-**Outstanding:** none. The 5 WIP files (frame queue 48→128, hold 96→256, H-R10) were
-committed at the user's explicit request as `9ac2521`.
+## Coverage
+
+21/21 требований v1.1 замаплены, каждое ровно в одну фазу:
+
+- REC-01, REC-02 → Phase 8
+- NOTF-02, NOTF-03, NOTF-04, NOTF-05, DEBT-01 → Phase 9
+- GRID-01, GRID-02, DEBT-02 → Phase 10
+- CTRL-03, CTRL-04, CTRL-05, CTRL-06 → Phase 11
+- TB-01, TB-02 → Phase 12
+- RTSP-01, RTSP-02, RTSP-03, RTSP-04 → Phase 13
+- PHCAM-01 → Phase 14 (optional)
+
+Полная трассировка со статусами — `.planning/REQUIREMENTS.md` (Traceability).
+
+---
+*Roadmap v1.1 created: 2026-11-28 — Phases 8-14, numbering continues after v1.0 (ended at Phase 7); shape follows `.planning/research/SUMMARY.md` (granularity config is coarse, но 7 фаз оправданы разбросом 21 требования и границей capture-зависимости)*
