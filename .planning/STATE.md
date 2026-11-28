@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.0
-status: Awaiting next milestone
-stopped_at: All 7 phases complete with passing verification — milestone v1.0 ready to close
-last_updated: "2026-11-28T11:24:56.180Z"
+milestone: v1.1
+milestone_name: Управление камерой и медиа
+status: planning
+last_updated: "2026-11-28T11:57:40.754Z"
 last_activity: 2026-11-28
-last_activity_desc: "Milestone v1.0 shipped as PR #6"
-state_head: a110d43b47b0fa175c959524003997d9209a236c
 progress:
-  total_phases: 7
-  completed_phases: 7
-  total_plans: 75
-  completed_plans: 75
-milestone_name: milestone
-current_phase: 07
-current_phase_name: Устранение гэпов регрессии
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,11 @@ See: .planning/PROJECT.md (updated 2026-10-10)
 
 ## Current Position
 
-Phase: Milestone v1.0 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-11-28 -- Milestone v1.0 shipped as PR #6
+Status: Defining requirements
+Last activity: 2026-11-28 — Milestone v1.1 started
+
 
 ## Performance Metrics
 
