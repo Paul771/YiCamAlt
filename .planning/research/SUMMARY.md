@@ -1,142 +1,194 @@
 # Project Research Summary
 
-**Project:** YiCamAlt
-**Domain:** Alternative Android client for Yi Home / Yi Dome / Kami cameras on stock firmware — Yi Cloud HTTP API + vendor P2P transports (TNP/CS2-PPPP and TUTK/Kalay) for live view and SD-card playback, no paid subscription.
-**Researched:** 2026-10-10
-**Confidence:** MEDIUM (HIGH for facts read directly from the APK binaries; MEDIUM for protocol details from one production-validated prior-art project; LOW for SD-playback payloads and event-media decryption)
+**Project:** YiCamAlt — alternative Android client for Yi Home / Yi Dome cameras (milestone v1.1)
+**Domain:** Android media/streaming client (brownfield) — vendor P2P camera control, media recording, multi-camera UI, RTSP sources
+**Researched:** 2026-11-28
+**Confidence:** MEDIUM-HIGH (HIGH for existing codebase and Android platform facts; MEDIUM/LOW for vendor wire formats, which are explicitly pending capture)
 
 ## Executive Summary
 
-YiCamAlt is a protocol client for a closed camera ecosystem, built on an Android app shell that already works. Prior art (Dmxsir yi-cam-integration / yi-rtsp, LocalCameraHub, docker-wyze-bridge for the same TUTK family) follows one recipe: fetch the device list and per-camera P2P credentials from the vendor cloud with the vendor's HMAC signature; load the vendor's own native P2P library through JNI shims that keep the exact vendor package names; do framing, light AES I-frame decryption and MediaCodec decoding in your own code. Nobody reimplements the Yi PPPP fork in pure code. Calling the vendor `.so` files extracted from the user's local APK at build time is the established approach, and it fits the public-repo constraint because no vendor binary is ever committed.
+YiCamAlt v1.0 shipped 2026-11-21; v1.1 extends the working replacement client with PTZ control + camera settings, talk-back two-way audio, MP4 recording of live view, a 2×2 multi-camera grid, local event notifications, and RTSP sources (old phone / external camera), with an optional built-in "phone-as-camera" mode. Expert practice for exactly this feature set is well established by the closest competitors (TinyCam, Wyze, Reolink, Alfred, IP Webcam) and the research confirms it: mux pre-decode H.264 directly to MP4 with platform `MediaMuxer` (nobody re-encodes post-decode), ship half-duplex push-to-talk with downlink mute (echo complaints dominate full-duplex), generate notifications by local polling because third-party apps cannot receive vendor push (TinyCam's FAQ states this explicitly), and treat RTSP sources as just another camera link. Critically, almost nothing new is needed dependency-wise: `MediaMuxer`, `AudioRecord` + `VOICE_COMMUNICATION`, the `MediaCodec` AAC encoder, Compose grid, and `NotificationManager` cover the feature set. The only genuinely new artifacts are WorkManager 2.9.1 (2.10+ requires compileSdk 35; the project pins 34) and one RTSP client for the receive path; ffmpeg-kit is retired (binaries removed 2025-04) and must not be added.
 
-Research changes the plan in three ways:
-1. **TNP is the default transport, not TUTK.** The transport is chosen per camera (device-list `type`: 0 = TUTK, 1 = Langtao, 2 = TNP). A 2026 production account had 7/7 cameras on TNP; TUTK is the fallback for older models.
-2. **The empty camera list probably has a cheap fix.** `/v5/devices/list` returned a 16-byte body — exactly `{"code":"20200"}`, an error envelope. Prior art gets `code 20000` + `data[]` from `/v4/devices/list` with the same signature. One on-device probe comes before any apk-mitm capture; the capture shrinks to confirmation + events-API discovery.
-3. **The existing `M-STREAM-LIVE` / `M-STREAM-DECODE` contracts are wrong** (cloud HLS, ExoPlayer, cloud key handshake). They are superseded by a `CameraLink` port with TNP/TUTK adapters, a pure-Kotlin JVM-testable protocol core, and a thin MediaCodec/AudioTrack layer.
+Architecturally the brownfield absorbs the features with minimal structural change: `CameraLink`'s generic IOCTRL members (`sendIoCtrl`/`ioCtrlReplies`/`nextUseCount`/`transportBigEndian`), the `SupervisorArchivePort` precedent, the `SnapshotSaver` MediaStore port, the `TransportLinkFactory` dispatch, and the existing sink-tee pattern each have a direct v1.1 counterpart. The dominant risk is not the features but the vendor protocol: PTZ commands, IR/LED/settings payloads, and the talk-back speaker handshake/outbound codec are uncaptured — DEX shows the vocabulary exists (`IOTYPE_USER_PTZ_*`, `IOTYPE_USER_IPCAM_SPEAKERSTART`) and the vendor ELF confirms `EncG726` JNI exports, but the vendored wrapper packages contain no IOCTRL constant tables, so nothing in-tree answers the payloads. The mitigation is structural: one mitm/pcap/dex capture effort closes PTZ + settings + talk-back together before those UI features are built, while the zero-RE features (recording, notifications, grid) land first and de-risk the release cadence.
 
-Main risks: undocumented SD-playback IOCTRL payloads; event thumbnails/clips encrypted per event (`pic_pwd` / `video_pwd`); secrets in a **public** repo (redaction hardening is a precondition); account/ToS exposure (no payment endpoints, no timed re-logins, no reconnect storms, one P2P session per camera); slow device iteration (USB phone only, no emulator).
-
-## Resolved Researcher Conflicts (binding)
-
-### A: why the camera list is empty
-STACK says wrong endpoint (`/v4` vs `/v5`); PITFALLS says shared-vs-owned cameras (`/v5/deviceshare/*`) or another region (gw-eu / gw-sg). Not mutually exclusive — test all cheaply with the existing signer.
-
-**First roadmap task: one on-device probe** (debug screen, in the style of `DeviceSignProbe`) calling `/v4/devices/list`, `/v5/devices/list`, `/v5/deviceshare/friends`, `/v5/deviceshare/shareddetail` on gw-us, gw-eu, gw-sg, then `/v4/tnp/device_info` (`seq=1&userid=<uid>&uid=<cloud uid>`) for the first device, with the app headers from STACK §2a. Logs **only** HTTP status, `code`, body length, `data[]` count and field *names* — never values.
-
-Decision tree:
-- `/v4` has data → build the parser on `/v4`; capture becomes events-API discovery only.
-- only `deviceshare` has data → cameras are shared; merge both sources, respect live-view-only permission.
-- only another region has data → fix region selection (and the bug where `YiCloudAuthApi` is not rebuilt after a base-URL change).
-- everything empty → apk-mitm capture is the critical path again.
-
-### B: TNP vs TUTK default
-Build TNP first. Choose per camera from `type`, cross-checked with the `p2pid` prefix (`TNP…` with three dash-separated parts → TNP). Write JNI shims for both (cheap); build the TUTK link adapter only if the probe finds a `type 0` camera.
-
-### Smaller contradictions
-
-| Topic | Resolution |
-|---|---|
-| `libc++_shared.so` | Do not ship — ELF NEEDED lists only system libs |
-| `libkami_core.so` | Not needed — phone-as-camera product; viewer path is `libPPPP_API.so` only |
-| Certificate pinning | Low risk; apk-mitm also disables OkHttp `CertificatePinner`; confirm on first patched launch |
-| Native packaging | `jniLibs.useLegacyPackaging = true` on AGP 8.2.2 |
-| UDP pcap of P2P | Optional diagnostic only (PCAPdroid); auth/decrypt tests use vectors from the documented algorithm |
-| `/v4/tnp/device_info` | Per-device source of `InitString` and `License` — never hard-code |
+Secondary risks are pipeline and environment invariants, not novelty: a recording tap that back-pressures the frame pipeline re-triggers the decoder reset storm v0.3.2 paid to fix; the grid multiplies every single-session assumption (hardware decoder instance caps, the one-session-per-camera invariant, vendor viewer-count kicks via `IOTYPE_WATCH_COUNT`); and the MIUI environment on the Mi 9 (the UAT device) silently kills background polling — MIUI onboarding is v1 scope, not polish. Packaging discipline (no new native dependencies, two-ABI filter, pre-commit vendor-binary guard) is a standing constraint for every phase; adding the vendor G.726 lib for talk-back is the one planned exception, and only if capture confirms G.726 upstream.
 
 ## Key Findings
 
 ### Recommended Stack
-Existing stack unchanged (Kotlin 1.9.22, Compose, Hilt 2.51, Retrofit/OkHttp, Room 2.6.1, validated login + HMAC signing). **No new Gradle dependencies for P2P.** Detail: [STACK.md](STACK.md).
-- Vendor `libPPPP_API.so` (arm64-v8a, armeabi-v7a; extracted from local APK at build time) — TNP transport.
-- Vendor `libIOTCAPIs.so` + `libAVAPIs.so` + `libsCHL.so` — TUTK fallback (AVAPIs NEEDS sCHL); `IOTC_Initialize2(0)`, no license key.
-- Java JNI shims at exact vendor FQCNs (`com.p2p.pppp_api.PPPP_APIs`, `com.tnp.model.st_PPPP_Session`, `com.tutk.IOTC.*`) + R8 keep rules; `libPPPP_API.so` has `JNI_OnLoad` → class must exist at load.
-- Async MediaCodec → SurfaceView for H.264 (78) / H.265 (81) Annex-B; AAC via MediaCodec or G.711 table → AudioTrack. Media3 1.11.1 only for HTTP event clips.
-- Capture toolchain (no admin): apk-mitm 1.3.0 `--apktool apktool_2.12.1.jar`, `mitmproxy==11.0.2` on Python 3.11, `adb reverse tcp:8080`, `adb install-multiple`. jadx 1.5.6 per dex (classes7 TNP, classes8 AntsCamera*/P2PDevice, classes6 TUTK/PPPP wrappers, classes2 DeviceInfo).
+
+The v1.1 stack delta is deliberately small and platform-first. The full validated v1.0 stack (Kotlin 1.9.22, Compose BOM 2024.02.00, Hilt 2.51, Retrofit/OkHttp, Room 2.6.1, AGP 8.2.2, minSdk 26/target 34, vendor TNP/PPPP + TUTK natives, MediaCodec pipeline) is not re-researched — see `.planning/codebase/STACK.md`. Details in [STACK.md](STACK.md).
+
+**Core technologies (new for this milestone):**
+- **`MediaMuxer` (platform)** — MP4 recording from pre-decode frames; csd via `addTrack` never `writeSampleData`, chronological per-track writes; zero dependency and replaces the vendor mp4v2 recorders outright.
+- **`AudioRecord` + `AudioSource.VOICE_COMMUNICATION` (platform)** — push-to-talk mic capture with platform AEC; rejects the vendor WebRTC APM (~1 MB, 20+ JNI methods) unless device echo proves unacceptable.
+- **`MediaCodec` AAC encoder (platform)** — AAC upstream candidate and G.711→AAC transcode for MP4 audio tracks; vendor `libVoAACEncoder.so` is redundant.
+- **Vendor `EncG726` JNI (`libG726Android.so`, exports verified in both ABIs)** — G.726 upstream encode only if dex/mitm confirms it; alternative is a ~300-line pure-Kotlin G.726 encoder. No maintained Maven G.726 artifact exists.
+- **`com.github.alexeyvasilyev:rtsp-client-android:7.1.1` (JitPack, Apache-2.0)** — RTSP receive with an explicitly documented no-decode mode (raw NAL/sample callbacks "e.g. for muxing to MP4"), feeding the existing pipeline unchanged. Note: ARCHITECTURE/PITFALLS lean toward an in-house minimal client instead — see Gaps.
+- **`androidx.work:work-runtime-ktx` 2.9.1** — background event polling; the last release compatible with compileSdk 34; `PeriodicWorkRequest` floor is 15 minutes.
+- **Compose `LazyVerticalGrid` (already in BOM)** — 2×2 tiles = 4 independent supervisor+decoder stacks; no new dependency.
+
+**Critical version requirements:** WorkManager ≤ 2.9.1 on this build; JitPack repo added under `dependencyResolutionManagement` (FAIL_ON_PROJECT_REPOS retained); `com.arthenica:ffmpeg-kit-*` forbidden (retired); no media3 on the live/RTSP path (no raw-sample tap, kills recording-from-source); never FCM; MediaMTX v1.21.4 as the dev-only RTSP test server; the RE toolchain is unchanged and validated (mitmproxy 11.0.2 / apk-mitm 1.3.0 / Apktool 2.12.1 / jadx 1.5.6).
 
 ### Expected Features
-Detail: [FEATURES.md](FEATURES.md). Official free tier: 6 s cloud clips, 24 h–7 d alert window, free SD playback with "View SD card playback" from an alert, time-limited live preview, ads. Paid: full cloud video, AI detection, fast-forward.
 
-**v1 table stakes:** real camera list (name, model, online, parsed P2P credentials); live view LAN + remote with relay fallback, H.264/H.265, auto-reconnect with visible states; mute (default muted), HD/SD (SD default on relay), snapshot, fullscreen + pinch-zoom; stop stream on leave/background; SD archive (day picker, 24 h timeline, seek, play/pause, back-to-live, empty/error states); cloud alerts feed (thumbnails, camera/day filters, 6 s clip, "play full video from SD" at event time, Room cache).
+Detail in [FEATURES.md](FEATURES.md).
 
-**Differentiators:** no live-time limit (if client-enforced), no ads/upsell, LAN/P2P/Relay badge, longer event history via local cache.
+**Must have (table stakes, v1.1):**
+- PTZ joystick (tap-hold-move, release-stop), gated to PTZ-capable cameras — flagship replacement feature
+- Camera settings: IR night vision (auto/on/off) + status LED — cheap wins on the same reversed command path
+- Talk-back push-to-talk on vendor-cam live view — highest complexity/risk item; UAT-heavy
+- Manual MP4 record of live view (button + REC indicator + saved file) — video-only acceptable for the first cut
+- 2×2 grid of up to 4 Yi cameras, tap-through to fullscreen, muted tiles — contingent on the concurrent-session spike
+- Local event notifications: polling service, per-camera toggles, quiet hours, tap-to-open — no vendor dependency
+- RTSP source (Variant A): add by URL/credentials, live view, snapshot, grid participation — opens the old-phone use case
 
-**Defer:** v1.x — SD event list as second feed, WorkManager polling (≥15 min), clip download, grid, PiP, two-way talk, playback speed. v2+ — PTZ/settings, merged cloud+SD timeline.
+**Should have (differentiators):**
+- No-subscription feature parity with Yi Home (the project thesis — table stakes without paywalls/ads)
+- Mixed-brand grid: Yi P2P cameras + RTSP sources in one view (TinyCam proves the demand)
+- Notifications without vendor push, thumbnails from the already-local events cache (more reliable than Wyze's)
+- Event history beyond the cloud window (natural by-product of the existing Room cache)
 
-**Never:** `/orderpay/*`, `/vas/*/cloud/*`, entitlement/trial endpoints, `/v5/alert/push_prop`, spoofing identity/region, aggressive polling or re-login loops, destructive camera commands in v1.
+**Defer (v1.2+ / v2+):** PTZ presets + patrol; audio track in MP4 recording; ONVIF Profile T talk-back for RTSP cams; recording quota/retention; offline/battery alerts for RTSP sources; sub-stream grid tiles; Variant B camera mode (optional, separate phase); PTZ auto-tracking; on-device AI detection; ONVIF discovery.
+
+**Anti-features (explicitly rejected):** 24/7 DVR recording; vendor push/FCM (never call `/v5/alert/push_prop` — could hijack the official app's notifications); full-duplex talk; simultaneous grid audio; aggressive polling (Wyze ban precedent); on-device detection; touching Yi payment/entitlement endpoints.
 
 ### Architecture Approach
-Detail: [ARCHITECTURE.md](ARCHITECTURE.md). Layered transport port: logic-free Java JNI shim in vendor packages; `p2p/` (only package importing the shim) with `NativeLibs` (load order IOTC → sCHL → AVAPIs, then PPPP_API; `NativeAvailability` probe), `PpppRuntime`/`TutkRuntime` (init once), `TnpCameraLink`/`TutkCameraLink`; pure-Kotlin `stream/` above the `CameraLink` port, tested with `FakeCameraLink`; thin Android-only `media/`. Native reads on dedicated named threads with finite timeouts; cancellation via `abort()`. One session per camera shared by live, audio and SD playback.
 
-Components:
-1. `CameraRegistry` + `P2pCredentialsPort` — p2pid, transport, encrypted flag, password, InitString, License device key, model, byte order, wakeup flag; secrets in memory / EncryptedSharedPreferences, never plain Room.
-2. `CameraLink` port — `TnpCameraLink` first (`PPPP_Connect` / `PPPP_WakeUp_And_Connect`; ch0 cmd, ch1 audio, ch2/3 live I/P, ch4/5 SD I/P; big-endian framing in pure `TnpCodec`), `TutkCameraLink` fallback.
-3. `StreamSessionSupervisor` — `Idle → ResolvingCredentials → P2pConnecting → ChannelStarting → Negotiating → Streaming ↔ Reconnecting → Failed(reason)`; pure error classifier; exponential backoff with jitter (cap 30 s, ~5 attempts); network-change and background-grace handling; `BLOCK_SESSION_TRANSITION` logging.
-4. `IoCtrlMux` + `FramePipeline` — response-type matching with timeouts; per-message TNP auth header with auto-detected version; keyframe gating; I-frame AES-ECB decrypt (key = password + "0", two blocks at payload offsets 4 and 20); NAL split. TNP start is a **burst** 4881 → 9029 → 768 back to back (single command + blocking read → remote close `-3012`).
-5. `VideoDecoder`/`AudioRenderer` (lifecycle follows Surface; request I-frame on new Surface), `SdPlaybackService` (client of shared session), UI.
+Brownfield port-extension, not redesign (detail in [ARCHITECTURE.md](ARCHITECTURE.md)). Every feature becomes a port, sink, or third factory delegate over unchanged v1.0 invariants (fail-open pipeline, one session per camera, single-writer IOCTRL, redaction). ARCHITECTURE.md's headline: "the port layer already anticipates these features" — `PpppNative.write` + `TnpCodec.CH_AUDIO` make talk-back TNP-send-capable today; `AlertSyncService`'s 5-minute gate is reusable as-is; `TransportLinkFactory` already returns `FailedLink(UNSUPPORTED_TRANSPORT)` for unknown transports, so RTSP slots in as a third delegate.
+
+**Major components:**
+1. **Feature ports over the live session** (`SupervisorPtzPort`, `SupervisorTalkBackPort`) — mirror `SupervisorArchivePort`; features never own links, so the one-session invariant and kick budget stay intact. Never a second P2P session per feature.
+2. **Recording stack** (`RecordingCoordinator`, `Mp4Recorder`, `RecordingTap`, `RecordingStore`) — passive drop-oldest tee behind the pipeline, `MediaMuxer` on its own HandlerThread, one file per generation; storage mirrors `SnapshotSaver` (Movies/YiCamAlt).
+3. **RTSP slice** (`rtsp/`: `RtspCameraLink`, `RtspLinkFactory`, client, `RtpDepacketizer`) — new `TransportType.RTSP` emitting into the same `VideoUnit`/`FramePipeline`; user sources live in a **separate** `rtsp_sources` Room table + explicit `Migration(3,4)` (the `cameras` table is wiped by every cloud refresh and migrations are destructive today).
+4. **Notification slice** (`push/`: `EventPollWorker`, `EventNotifier`) — WorkManager periodic 15-min calling `AlertSyncService.refresh()`; last-notified key in `app_meta`; channels + `POST_NOTIFICATIONS` runtime request. No foreground service.
+5. **Grid UI** (`ui/grid` + `PtzOverlay`) — per-tile supervisor+decoder stacks in one ViewModel scope, caps-probe degradation matrix, SD-only tiles, single active audio cell, TextureView for grid cells (SurfaceView punch-through).
 
 ### Critical Pitfalls
-Full list: [PITFALLS.md](PITFALLS.md).
-1. **Endless blind probing** → single probe matrix + decision tree; distinct `NoDevices`/diagnostic UI state.
-2. **Secret leakage (public repo + logs)** → extend maskers/scanner for hmac, password, License, InitString, DID, p2pid, nonce; realistic serial fixtures; logs to internal storage; never show serials; treat capture flows as toxic, rotate Yi password after capture; never commit decompiled vendor code; check Dmxsir licence before copying.
-3. **Wrong P2P stack or auth scheme** → per-camera selection, TNP first, auth + I-frame decrypt pinned by unit tests before connect code; watch for native `Invalid Nonce` / `Bad password`.
-4. **Native bring-up failures** (missing `libsCHL.so`, x86 ABI, wrong FQCN/field names abort natively, non-exported natives, infinite read timeouts) → gate streaming on `PPPP_GetAPIVersion` / `IOTC_Get_Version` sanity on the arm64 phone.
-5. **Capture expectations** → mitmproxy never sees video (UDP 32100/32108); splits via `install-multiple` under one key; Flutter (Kami Ring) bypass irrelevant; fallback `apktool d -s` + `b --net-sec-conf` + uber-apk-signer; turn phone proxy off after capture.
 
-Other: viewer-slot limits (`-48`, TNP kick) with the official app open; H.265 without HW decode; account flagging from cadence (alerts ≤ every 5 min foreground, 15 min background).
+Full list in [PITFALLS.md](PITFALLS.md).
+
+1. **Recorder back-pressures the frame pipeline → decoder reset storm** (Pitfall 1, HIGH) — the tap must be a passive observer with copy + bounded drop-oldest queue; muxing never runs on the decoder or P2P reader threads; first plan item of the recording phase, with a JVM test asserting the emitter never blocks.
+2. **MediaMuxer dies on timestamp/order violations and mid-recording stream surgery** (Pitfall 2, HIGH) — one file per generation (stop+release inside `runCatching` on any decoder reset/format change), re-baseline pts per file, disk pre-flight; UAT must include an HD↔SD switch mid-recording.
+3. **Talk-back built on a guessed codec/handshake — silent no-op at the camera** (Pitfall 3, MEDIUM/LOW until captured) — reverse the speak path from dex + pcap *before* writing the encoder; wrong-format audio is indistinguishable from silence at the transport level; keep the encoder behind a port so the codec choice is one binding.
+4. **PTZ wired to the invented `POST v8/device/control` ships a dead feature** (Pitfall 5, HIGH on the debt) — capture first (mitm + P2P pcap); the joystick rides in-session IOCTRL for latency; the provisional endpoint may only be deleted after the captured one is verified on device.
+5. **Grid breaks codec instance limits, session invariants, and Compose surface rules** (Pitfall 6, HIGH) — caps probe + degradation matrix first; one coordinator owning N sessions (not four supervisors); TextureView cells; single audio cell; vendor viewer-count kick risk (`IOTYPE_WATCH_COUNT`) spike-tested before UX commitment.
+
+Also load-bearing: **MIUI kills background notifications on the very UAT device** (Pitfall 7) — two-tier design (WorkManager fallback + in-app polling) and first-run MIUI setup are v1 scope; **FGS camera mode cannot start from background on targetSdk 34** (Pitfall 8) — Variant B starts only while visible; **threading invariants** (Pitfall 9) — a shared threading addendum must precede the first v1.1 implementation phase; **packaging/ABI regression** (Pitfall 10) — no new native dependencies unless packaging is part of the plan.
 
 ## Implications for Roadmap
 
-The device list is the single choke point. After it, the pure-Kotlin core and native bring-up overlap, and the events feed runs in parallel with the P2P phases.
+Build order is driven by unknowns, not feature value (ARCHITECTURE.md finding 8; PITFALLS ordering implication agrees). Zero-RE features first, capture-dependent features only after the shared capture lands, independent transport last, optional variant last of all.
 
-1. **Secrets Hygiene + Device-List Resolution** — redaction hardening, probe matrix, `P2pCredentials`/`TransportType` parser + `/v4/tnp/device_info`, `NoDevices` state, path tech-debt (auth API rebuild on base-URL change, single HMAC signer, `CameraDao` log). Exit: user's camera transport known.
-2. **Traffic Capture** (confirmation + events discovery) — patched bundle installs/launches, mitmproxy over `adb reverse`, redacted field-name notes, cleanup. Critical only if phase 1 probe is all-empty. Parallel with 3.
-3. **Native Bring-up + Pure Protocol Core** — Gradle `.so` extraction with SHA-256 manifest, Java shims, `NativeLibs` probe, packaging; pure `YiP2pAuth`, `TnpCodec`, `FrameInfo`, `IFrameDecryptor`, `NalUtils`, `IoCtrlMessages`, `CameraLink` + fake with golden vectors; `TnpCameraLink` connect + burst; debug screen showing mode + first I-frame on Wi-Fi and cellular; GRACE contract supersession. Exit: raw frames locally and via relay.
-4. **Live View** — supervisor, mux, MediaCodec, audio + mute, HD/SD, snapshot, fullscreen/zoom, badge, clean teardown.
-5. **SD-Card Archive** — day index, segments, ch4/5 playback with start/seek/stop, 24 h timeline, back-to-live. After 4, not parallel.
-6. **Events Feed** — cloud alerts, decrypted thumbnails/clips, filters, Room cache, event → SD jump (nav argument), rate-safe polling. Parallel with 3–5; SD jump lands after 5.
-7. **Release Hardening + Device Verification** — signed APK verified on the phone (LAN/remote, H.264/H.265, official app running alongside), redaction sweep, TUTK adapter only if needed.
+### Phase 1: MP4 recording of live view
+**Rationale:** Zero RE risk; exercises the pipeline tap and threading invariants every later feature inherits; fast device win that de-risks the release cadence.
+**Delivers:** `RecordingTap`/`Mp4Recorder`/`RecordingStore`/`RecordingCoordinator`, `NalUtils` Annex-B/AVCC device check, one-file-per-generation contract; the shared threading addendum lands here before any other v1.1 code.
+**Addresses:** MP4 manual recording (P1 priority matrix).
+**Uses:** `MediaMuxer`, `SnapshotSaver` MediaStore precedent, existing `DecodableFrameSink`/`AacFrameSink`/`AacConfig.csd0`.
+**Avoids:** Pitfalls 1, 2, 9, 10.
+
+### Phase 2: Local event notifications
+**Rationale:** Zero RE; reuses `AlertSyncService` untouched; the new dependency (WorkManager 2.9.1) is isolated; highest value/cost ratio in the matrix (HIGH value, LOW-MEDIUM cost).
+**Delivers:** `push/` slice (worker, notifier, Hilt module), notification channels + `POST_NOTIFICATIONS` runtime request, MIUI onboarding + diagnostics probe, `EventMediaFiles.wipeAll` tech debt.
+**Uses:** WorkManager 2.9.1 + `work-testing`, `app_meta` watermark, existing 5-minute refresh gate.
+**Avoids:** Pitfall 7 (two-tier design; no foreground-service polling; no invented endpoints).
+
+### Phase 3: Grid 2×2
+**Rationale:** Pure composition of proven supervisor stacks; stress-tests multi-session resources before RTSP multi-source arrives (RTSP tiles are judged against TNP/TUTK behavior in the same screens).
+**Delivers:** `GridScreen`/`GridViewModel`, decoder-caps probe + degradation matrix, SD-in-grid policy, single-active-audio, Robolectric ViewModel tests tech debt.
+**Uses:** Compose foundation grid, per-tile `LiveSessionSupervisor` + `DefaultMediaSession` + `VideoDecoder`.
+**Avoids:** Pitfall 6 (caps probe first; one coordinator owning N sessions; TextureView cells); gated by the concurrent-session spike.
+
+### Phase 4: Command-channel RE + PTZ + camera settings
+**Rationale:** One mitm/pcap/dex capture closes PTZ IOCTRL, IR/LED payloads, and the talk-back handshake evidence together — splitting them would duplicate setup. PTZ and settings ship only after capture; the provisional `v8/device/control` endpoint is confirmed or deleted.
+**Delivers:** captured IOCTRL/payload tables recorded in `docs/PROJECT_STATUS.md`, `SupervisorPtzPort`, joystick overlay + settings sheet, hybrid transport routing (in-session IOCTRL for the joystick; cloud for rare toggles).
+**Uses:** validated RE toolchain (mitmproxy/apk-mitm/jadx `--single-class com.tnp.TnpCamera`, `AVIOCTRLDEFs`), `PtzNormalizer`, `CameraCommandService`'s second-`CommandTransport` shape.
+**Avoids:** Pitfall 5 (dead endpoint), rate/kick abuse patterns.
+
+### Phase 5: Talk-back
+**Rationale:** Depends on Phase 4's capture (speaker-start IOCTRL, outbound codec); heaviest native change (TUTK `avSendAudioData`; TNP ch1 write already exists).
+**Delivers:** `SupervisorTalkBackPort`, `BackchannelRecorder`, encoder port with one binding (G.726 / AAC / PCM per capture), half-duplex press-to-talk with downlink mute, `RECORD_AUDIO` flow with denied-permission state.
+**Uses:** `PpppNative.write` (TNP, existing), `AudioSource.VOICE_COMMUNICATION`, vendor `EncG726` JNI or pure-Kotlin G.726 (decision follows capture).
+**Avoids:** Pitfalls 3 (guessed format) and 4 (echo); one speak session per camera to avoid `-3101` kicks.
+
+### Phase 6: RTSP sources (Variant A)
+**Rationale:** The most independent v1.1 feature — no vendor RE, no P2P involvement; unblocks the old-phone use case and feeds the grid built in Phase 3.
+**Delivers:** `rtsp/` slice (`RtspCameraLink`, `RtspLinkFactory`, client, `RtpDepacketizer`), `TransportType.RTSP`, separate `rtsp_sources` Room table + explicit `Migration(3,4)`, add/edit screen with encrypted credentials, grid/snapshot/recording participation via `LinkCapabilities` refusals elsewhere.
+**Uses:** rtsp-client-android no-decode mode or in-house minimal client (decision at phase entry — see Gaps), MediaMTX for CI-style testing.
+**Avoids:** Pitfall 8 (no second decode path — everything emits into the same `VideoUnit` pipeline; digest auth; wait-for-IDR on UDP loss; RTP timestamp re-baselining).
+
+### Phase 7 (optional): Phone-as-camera mode (Variant B)
+**Rationale:** PROJECT.md marks it optional and separate; largest new surface (CameraX + encoder + RTSP-server FGS) competing head-on with Alfred; only attempted if Variant A leaves demand unmet.
+**Delivers:** `cameramode/` foreground service (`type="camera"`, started only while visible), RTSP server publish — consumed by Variant A with **zero new client code**.
+**Uses:** CameraX + `MediaCodec` + chosen server artifact (coordinates unresolved — decide at phase entry).
+**Avoids:** Pitfall 8's FGS/target-34 rules; MIUI donor-phone battery guidance.
+
+### Phase Ordering Rationale
+
+- **Zero-RE before capture-dependent:** Phases 1–3 carry no vendor-protocol unknowns and keep the release cadence moving while RE evidence for Phases 4–5 accumulates in parallel.
+- **One capture, two phases:** PTZ/settings and talk-back share the same mitm/pcap/dex session; Phase 4 delivers the capture, Phase 5 consumes it — immediate adjacency prevents duplicated setup.
+- **Recording before grid:** both touch the pipeline invariants (tap back-pressure, codec concurrency); the shared threading addendum precedes both (Pitfall 9).
+- **Grid before RTSP:** grid establishes the multi-session composition that RTSP tiles then plug into, and its caps-probe experience informs the RTSP degradation story.
+- **Variant B last/optional:** it reuses Variant A's consumption path entirely and PROJECT.md explicitly scopes it as optional.
+- Tech-debt placement: `EventMediaFiles.wipeAll` lands in Phase 2 (same files); Robolectric ViewModel tests in Phase 3 (first phase that grows ViewModels).
 
 ### Research Flags
-- Needs `/gsd:research-phase`: Phase 5 (HIGH — SD payloads undocumented), Phase 6 (media decryption, alert endpoint, retention), Phase 3 (PPPP error table, JNI signatures/struct fields from local jadx + ELF, header-version detection, `PPPP_Initialize` args), Phase 2 only if apk-mitm fails.
-- Standard patterns: Phases 1, 4, 7.
+
+Phases likely needing deeper research during planning (`--research-phase`):
+- **Phase 4:** RE capture plan is the deliverable — endpoint/IOCTRL discovery, payload derivation, byte-exact tests against captured frames.
+- **Phase 5:** byte-exact backchannel frame capture per transport; codec decision with vendor-lib packaging implications (`vendor-natives.sha256` re-pin).
+- **Phase 6 (lite):** client-vs-library decision spike; RTP/SDP/digest-auth edge cases; cleartext policy for user-entered hosts.
+- **Phase 7 (if scheduled):** server artifact coordinates verification; FGS/target-34 and donor-phone constraints as acceptance criteria.
+
+Phases with standard patterns (skip research-phase):
+- **Phase 1:** MediaMuxer + tee patterns are well documented (device verification of Annex-B/AVCC is a task, not research).
+- **Phase 2:** WorkManager + channels are standard AndroidX patterns; MIUI onboarding is documented UX work.
+- **Phase 3:** Compose grid UI is commodity; the caps probe is device verification inside the phase plan.
 
 ## Confidence Assessment
 
 | Area | Confidence | Notes |
 |------|------------|-------|
-| Stack | MEDIUM-HIGH | ELF exports/NEEDED/alignment, dex class map, NSC inspected (HIGH); tool versions from registries (HIGH); P2P call sequences from one prior-art source (MEDIUM) |
-| Features | MEDIUM | Free/paid from 8,340 APK strings (HIGH); retention and live-limit enforcement unverified |
-| Architecture | MEDIUM-HIGH | JNI surface + vendor session flow from decompilation (HIGH); decoder/lifecycle not device-verified |
-| Pitfalls | MEDIUM-HIGH | Binary facts and repo state verified; ban mechanics inferred |
+| Stack | MEDIUM-HIGH | Vendor ELF/dex facts, Maven metadata, and developer.android.com references are HIGH; variant-B server artifact unresolved (MEDIUM); talk-back codec acceptance MEDIUM until captured |
+| Features | HIGH | UX patterns and competitor behavior cross-referenced from official support docs, manuals, store listings, forums; vendor-channel feasibility MEDIUM (wire formats not yet captured) |
+| Architecture | HIGH | Every integration claim read directly from the shipped source; platform patterns MEDIUM (not yet device-verified); vendor wire payloads LOW (the RE gap Phases 4–5 close) |
+| Pitfalls | HIGH | Codebase contracts and platform constraints verified from source and official docs; vendor-protocol specifics flagged MEDIUM/LOW per item with capture-first prevention |
 
-**Overall:** MEDIUM — direction clear, remaining unknowns concrete and assigned to phases.
+**Overall confidence:** MEDIUM-HIGH — high where planning needs it (architecture fit, platform APIs, feature shape, risk map); LOW only in the three vendor-protocol unknowns that Phases 4–5 exist to close.
 
-### Gaps
-- Endpoint/region/source holding the user's cameras — Phase 1 probe.
-- Transport type of the user's cameras — Phase 1 probe.
-- Byte order/header version, `p2p_encrypt` (string `"true"`), `hasPincode` path (`/v5/devices/password`) — Phase 1 parser, Phase 3 tests.
-- Audio codec 138 ambiguity (AAC vs G.711A) — trust live value, support both.
-- SD payloads — Phase 5 research.
-- Event media encryption, server-side live limit — Phase 2 capture, Phase 6 research.
-- Concurrent sessions with the official app; whether a second login invalidates it — Phase 4 on device.
-- Old vendor blobs remain in git/LFS history after `b804e33` — owner chose not to rewrite history.
-- Licences of Dmxsir projects — check before reusing code; otherwise derive from local ELF/jadx.
+### Gaps to Address
+
+- **Talk-back outbound codec + speaker handshake per transport (TNP vs TUTK):** candidates are codecId 140 PCM / 143 G.726 / G.711; nothing in-tree answers it. Close in Phase 4/5 capture; encoder behind a port so the choice is one binding. The vendor-lib addition (5th `.so`, extraction task + `vendor-natives.sha256` re-pin) vs pure-Kotlin G.726 decision follows from it.
+- **PTZ IOCTRL id/payload + IR/LED/settings payloads:** same capture; `PtzNormalizer`'s ±90° mapping is a placeholder until real payload semantics are known.
+- **MediaMuxer sample format (Annex-B vs AVCC):** the research files disagree — ARCHITECTURE.md recommends converting Annex-B → AVCC; STACK.md and PITFALLS.md say Annex-B by default and convert only if the device rejects it. Resolve in Phase 1's first device task: one code path, `NalUtils.toAvcc` kept as the fallback.
+- **RTSP client: dependency vs in-house:** STACK.md recommends `rtsp-client-android:7.1.1` no-decode mode (capability verified from the README); ARCHITECTURE.md/PITFALLS.md recommend a hand-rolled pure-Kotlin client (JVM-testability, packaging discipline) and cite the library only as reference. All three agree the link must emit into the same `VideoUnit` pipeline. Resolve at Phase 6 entry with a short spike; the library's no-decode mode makes it the pragmatic default if the spike confirms the wrap is thin.
+- **Grid concurrency on Mi 9:** whether the vendor libs hold 2–4 simultaneous P2P sessions (viewer-count/kick risk) — spike before committing grid UX; decoder instance caps are resolution/vendor-HAL-dependent.
+- **Variant B server artifact:** StreamPack 3.0-RC coordinates contradict Maven Central listings; RootEncoder 2.8.2 confirmed but multi-module — verify exact coordinates at phase entry; hand-rolled Camera2+MediaCodec+RTP server is the fallback.
+- **WorkManager 2.9.1 pins compileSdk 34:** any 2.10+ upgrade is bundled with a deliberate compileSdk/AGP bump decision, not this milestone.
+- **H.265 (HEVC) MP4 muxing on Mi 9:** supported since API 24 on paper; verify during UAT — do not assume the muxer path works just because the decoder path does.
 
 ## Sources
 
-### Primary (HIGH)
-- Local Yi Home 6.9.8 APK (local-only): ELF dynsym/dynamic/program headers, dex class_defs, NSC XML, `aapt2 dump resources`, DEX string pools, per-dex jadx.
-- PyPI / npm / GitHub release metadata: mitmproxy, apk-mitm, Apktool, jadx, androguard, frida, objection, media3.
+### Primary (HIGH confidence)
+- **YiCamAlt shipped source (read directly):** `stream/CameraLink.kt`, `FramePipeline.kt`, `IoCtrlMessages.kt`, `AudioPipeline.kt`, `AdtsParser.kt`, `media/VideoDecoder.kt`, `AacDecoder.kt`, `SnapshotSaver.kt`, `live/LiveSessionSupervisor.kt`, `DefaultMediaSession.kt`, `p2p/PpppNative.kt`, `TransportLinkFactory.kt`, `tnp/TnpCameraLink.kt`, `tutk/TutkNative.kt`, `camera/CameraCommandService.kt`, `event/AlertSyncService.kt`, `database/YiDatabase.kt`, `ui/` shell/live; `.planning/PROJECT.md`, `.planning/codebase/ARCHITECTURE.md`, `docs/PROJECT_STATUS.md`
+- **Vendor APK ground truth:** `_apk/extracted/` — ELF `Java_*` export scans of `libG726Android.so`, `libVoAACEncoder.so`, `libMp4RecorderNative.so`, `libmp4recorder.so`, `libmi_aec.so`, `libwebrtc_apm.so` (both ABIs); Yi Home 6.9.8 DEX string pool (`IOTYPE_USER_PTZ_*`, `IOTYPE_USER_IPCAM_SPEAKERSTART`, `audio/g711-*`, `mp4a-latm`, `IOTYPE_WATCH_COUNT`, `TNP_IPCAM_KICK`)
+- **developer.android.com:** MediaMuxer reference + supported formats table, WorkManager release notes + periodic floor, Doze/App Standby, FGS types (Android 14 changes), `POST_NOTIFICATIONS` behavior
+- **Maven metadata:** Google Maven (WorkManager 2.9.1/2.12.0, media3 1.11.1), JitPack (rtsp-client-android 7.1.1, RootEncoder 2.8.2), Maven Central (ffmpeg-kit retirement; StreamPack/RootEncoder listing contradiction)
 
-### Secondary (MEDIUM)
-- github.com/Dmxsir/yi-cam-integration, github.com/Dmxsir/yi-rtsp — `/v4` device list, `tnp/device_info`, TNP flow, startup burst.
-- palant.info/2025/11/05/an-overview-of-the-pppp-protocol-for-iot-cameras/
-- github.com/mrlt8/docker-wyze-bridge (`iotc.py`, `tutk_ioctl_mux.py`, `wyze_stream.py`).
+### Secondary (MEDIUM confidence)
+- TinyCam Pro manual/FAQ — H.264-direct-to-MP4 recording pattern, no-vendor-push precedent, per-camera quotas
+- Wyze support/forums — multi-camera grid UX, notification thumbnail failure modes to avoid
+- Reolink support — two-way audio settings, per-camera notification sounds
+- AlfredCamera / IP Webcam — phone-as-camera UX shapes and hardware reality (heat/battery)
+- yi-hack issues + Throughtek AVAPIs docs — PTZ verbs, backchannel G.711-family evidence, `SPEAKERSTART = 0x0350` stock flow
+- dontkillmyapp.com/xiaomi + Mi.com autostart FAQ — MIUI background-kill behavior
+- Stack Overflow / issue trackers — MediaMuxer ordering/stop/ENOSPC, codec instance limits, Compose SurfaceView punch-through
 
-### Tertiary (LOW)
-- LocalCameraHub (`yi_p2p_bridge.py`) — 9030 SD playback, I-frame AES offsets.
-- Wyze/Yi forum posts; Cisco Talos / arXiv 2306.00610.
+### Tertiary (LOW confidence — needs validation)
+- Talk-back outbound codecId candidates (140 PCM / 143 G726 / G711), Yi speaker-start IOCTRL variants, PTZ IOCTRL payload layout, `PtzNormalizer` degree semantics — pending Phase 4/5 capture
+- StreamPack `streampack-rtsp` artifact existence — Maven Central listing contradicts project docs
+- Whether Yi cameras accept AAC upstream on the talk channel — vendor ships `libVoAACEncoder.so`, suggesting some paths do, but unconfirmed
 
 ---
-*Research completed: 2026-10-10*
+*Research completed: 2026-11-28*
 *Ready for roadmap: yes*
