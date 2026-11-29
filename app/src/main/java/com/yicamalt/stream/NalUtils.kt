@@ -1,7 +1,8 @@
 // FILE: NalUtils.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
-//   PURPOSE: NAL framing detection, conversion to Annex-B, NAL type extraction and codec-specific data for H.264/H.265.
+//   PURPOSE: NAL framing detection, conversion to Annex-B, conversion to AVCC length prefixes, NAL type extraction
+//     and codec-specific data for H.264/H.265.
 //   SCOPE: Annex-B (3/4-byte start codes) vs 4-byte big-endian length prefixes, NAL splitting, SPS/PPS/VPS extraction,
 //     key-NAL test.
 //   DEPENDS: StreamTypes (VideoCodec)
@@ -14,12 +15,14 @@ package com.yicamalt.stream
 import java.io.ByteArrayOutputStream
 
 // START_MODULE_MAP
-//   NalUtils - object: Framing enum, START_CODE, detectFraming, toAnnexB, splitAnnexB, nalType, nalTypes,
+//   NalUtils - object: Framing enum, START_CODE, detectFraming, toAnnexB, toAvcc, splitAnnexB, nalType, nalTypes,
 //     parameterSets, isKeyStart.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 02-05 from 02-RESEARCH.md Pattern 6.
+//   LAST_CHANGE: v0.2.0 - GSD plan 08-01 Task 3: toAvcc (the exact inverse of toAnnexB) as the Mp4Recorder feeding
+//     fallback for the plan 08-05 device probe (research SUMMARY gap: MediaMuxer sample format Annex-B vs AVCC).
+//   PREVIOUS: v0.1.0 - GSD plan 02-05 from 02-RESEARCH.md Pattern 6.
 //     H.264 type = b and 0x1F (SPS 7, PPS 8, IDR 5); H.265 type = (b shr 1) and 0x3F (VPS 32, SPS 33, PPS 34,
 //     IDR 19/20, CRA 21). Annex-B is checked before length prefixes, so an ambiguous 00 00 00 01 head is Annex-B.
 // END_CHANGE_SUMMARY
@@ -77,6 +80,27 @@ object NalUtils {
             pos += 4 + len
         }
         return out.toByteArray()
+    }
+
+    // START_CONTRACT: toAvcc
+    //   PURPOSE: Rewrite an Annex-B access unit with 4-byte big-endian length prefixes (the exact inverse of
+    //     toAnnexB; the Mp4Recorder feeding fallback for devices whose MediaMuxer rejects start-code samples).
+    //   INPUTS: { bytes: ByteArray - one access unit }
+    //   OUTPUTS: { ByteArray - new array for ANNEX_B input; the same instance for length-prefixed or unknown input }
+    //   SIDE_EFFECTS: none
+    //   LINKS: M-STREAM-CORE, M-MEDIA-RECORD
+    // END_CONTRACT: toAvcc
+    fun toAvcc(bytes: ByteArray): ByteArray {
+        if (detectFraming(bytes) != Framing.ANNEX_B) return bytes
+        // START_BLOCK_AVCC_REWRITE
+        val out = ByteArrayOutputStream(bytes.size)
+        for (range in splitAnnexB(bytes)) {
+            val body = bytes.copyOfRange(range.first, range.last + 1)
+            writeU32(out, body.size)
+            out.write(body)
+        }
+        return out.toByteArray()
+        // END_BLOCK_AVCC_REWRITE
     }
 
     // START_CONTRACT: splitAnnexB
@@ -185,4 +209,12 @@ object NalUtils {
     private fun u32(b: ByteArray, at: Int): Long =
         ((b[at].toLong() and 0xFF) shl 24) or ((b[at + 1].toLong() and 0xFF) shl 16) or
             ((b[at + 2].toLong() and 0xFF) shl 8) or (b[at + 3].toLong() and 0xFF)
+
+    // 4-byte big-endian length prefix writer (the write counterpart of the u32 read above).
+    private fun writeU32(out: ByteArrayOutputStream, value: Int) {
+        out.write((value shr 24) and 0xFF)
+        out.write((value shr 16) and 0xFF)
+        out.write((value shr 8) and 0xFF)
+        out.write(value and 0xFF)
+    }
 }

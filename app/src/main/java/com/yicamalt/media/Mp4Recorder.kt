@@ -1,5 +1,5 @@
 // FILE: Mp4Recorder.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Record the live Annex-B video + AAC audio stream into MP4 files (REC-02) behind a MediaMuxer seam:
 //     one file per generation, one shared arrival clock with per-file re-baseline, the emitting thread never blocks.
@@ -34,6 +34,7 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import com.yicamalt.stream.AacConfig
 import com.yicamalt.stream.DecodableFrame
+import com.yicamalt.stream.NalUtils
 import timber.log.Timber
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -62,7 +63,11 @@ import java.util.concurrent.atomic.AtomicLong
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 08-01 Task 2 (REC-02): split semantics, one file per generation, failure
+//   LAST_CHANGE: v0.3.0 - GSD plan 08-01 Task 3: single feedAvcc feeding-format constant (Annex-B default,
+//     NalUtils.toAvcc fallback branch) applied when a sample is handed to the sink on the media-recorder thread;
+//     csd entries normalized through NalUtils.toAnnexB before openVideoTrack. The plan 08-05 device probe may flip
+//     the constant; nothing else changes.
+//   PREVIOUS: v0.2.0 - GSD plan 08-01 Task 2 (REC-02): split semantics, one file per generation, failure
 //     tolerance and concurrency idempotence JVM-proven (split / identity self-split / concurrent stop+release /
 //     stop-crash tolerance). INVARIANT: split / stop / release close at most one file and never throw.
 //   PREVIOUS: v0.1.0 - GSD plan 08-01 Task 1: created (REC-02 engine, Pitfall 1 never-blocks emitter, ARCHITECTURE F1
@@ -200,6 +205,12 @@ class Mp4Recorder(
     @Volatile private var released = false
     @Volatile private var started = false
     @Volatile private var drainScheduled = false
+
+    // Feeding-format device-probe switch (plan 08-01 Task 3; flipped only by the plan 08-05 probe): false feeds
+    // Annex-B samples as-is (the FramePipeline emission shape), true routes video samples through
+    // NalUtils.toAvcc. csd entries are always normalized through NalUtils.toAnnexB before openVideoTrack.
+    // Nothing else changes when the probe flips this single constant.
+    private val feedAvcc = false
 
     private val videoQueue = SampleQueue<VideoSample>(QUEUE_CAPACITY)
     private val audioQueue = SampleQueue<AudioSample>(QUEUE_CAPACITY)
@@ -460,7 +471,9 @@ class Mp4Recorder(
         val sink = sessionSink ?: return
         val ptsUs = ptsFor(entry.stampNs)
         val first = !fileVideoLogged
-        runCatching { sink.writeVideo(track, entry.frame.annexB, ptsUs, entry.frame.isKeyFrame) }
+        // Feeding format: Annex-B as-is by default, or the toAvcc fallback behind the single probe constant.
+        val sample = if (feedAvcc) NalUtils.toAvcc(entry.frame.annexB) else entry.frame.annexB
+        runCatching { sink.writeVideo(track, sample, ptsUs, entry.frame.isKeyFrame) }
             .onSuccess {
                 videoSamples.incrementAndGet()
                 if (first) {
@@ -493,7 +506,9 @@ class Mp4Recorder(
     // baseline is the earliest stamped arrival among the two tracks' first samples.
     private fun openFile(frame: DecodableFrame, videoStampNs: Long): Boolean {
         val sink = sessionSink ?: return false
-        val videoTrack = runCatching { sink.openVideoTrack(frame.codec.mime, frame.csd, frame.width, frame.height) }
+        // csd entries are always normalized to Annex-B before openVideoTrack (idempotent for Annex-B input).
+        val normalizedCsd = frame.csd.map { NalUtils.toAnnexB(it) }
+        val videoTrack = runCatching { sink.openVideoTrack(frame.codec.mime, normalizedCsd, frame.width, frame.height) }
             .getOrElse { e ->
                 skipped.incrementAndGet()
                 Timber.w("[Media][recorder][BLOCK_RECORDER_START] result=open-video-failed error=%s", e.javaClass.simpleName)
@@ -524,7 +539,7 @@ class Mp4Recorder(
         fileMime = frame.codec.mime
         fileWidth = frame.width
         fileHeight = frame.height
-        fileCsd = frame.csd
+        fileCsd = normalizedCsd
         fileOpen = true
         fileVideoLogged = false
         fileAudioLogged = false
@@ -536,11 +551,12 @@ class Mp4Recorder(
     }
     // END_BLOCK_RECORDER_OPEN_FILE
 
-    // Mirrors VideoDecoder.formatChanged: mime, frame size and csd content on a key frame.
+    // Mirrors VideoDecoder.formatChanged: mime, frame size and csd content on a key frame. The incoming csd is
+    // normalized to Annex-B first, matching what openFile stored in fileCsd.
     private fun identityChanged(frame: DecodableFrame): Boolean {
         if (frame.codec.mime != fileMime) return true
         if (frame.width > 0 && frame.height > 0 && (frame.width != fileWidth || frame.height != fileHeight)) return true
-        val csd = frame.csd
+        val csd = frame.csd.map { NalUtils.toAnnexB(it) }
         if (csd.isEmpty() || fileCsd.isEmpty()) return false
         if (csd.size != fileCsd.size) return true
         for (i in csd.indices) {

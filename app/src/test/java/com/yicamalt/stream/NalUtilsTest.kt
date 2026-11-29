@@ -1,8 +1,9 @@
 // FILE: NalUtilsTest.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
-//   PURPOSE: Executable contract for NAL framing, Annex-B conversion, NAL types and csd extraction (criterion 5).
-//   SCOPE: detectFraming, toAnnexB, splitAnnexB, nalTypes (H.264/H.265), parameterSets, isKeyStart.
+//   PURPOSE: Executable contract for NAL framing, Annex-B / AVCC conversion, NAL types and csd extraction.
+//   SCOPE: detectFraming, toAnnexB, toAvcc (round-trip vectors), splitAnnexB, nalTypes (H.264/H.265),
+//     parameterSets, isKeyStart.
 //   DEPENDS: M-STREAM-CORE (NalUtils, VideoCodec)
 //   LINKS: V-M-STREAM-CORE
 //   ROLE: TEST
@@ -22,11 +23,14 @@ import org.junit.jupiter.api.Test
 //   nal(header, size) - synthetic NAL body: header bytes + non-zero filler.
 //   annexB(nals, sc) - join NAL bodies with a start code.
 //   lengthPrefixed(nals) - join NAL bodies with 4-byte big-endian lengths.
-//   NalUtilsTest - framing, conversion, types, csd, key start.
+//   synthI264 / synthP264 - LiveFakes SYNTH_I264 / SYNTH_P264-shaped plain H.264 access units (copied locally).
+//   NalUtilsTest - framing, conversion (both directions), types, csd, key start.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 02-05: synthetic H.264/H.265 vectors.
+//   LAST_CHANGE: v0.2.0 - GSD plan 08-01 Task 3: toAvcc round-trip vectors (single-NAL, multi-NAL, already-AVCC
+//     identity, SYNTH_I264-shaped units).
+//   PREVIOUS: v0.1.0 - GSD plan 02-05: synthetic H.264/H.265 vectors.
 // END_CHANGE_SUMMARY
 
 class NalUtilsTest {
@@ -80,6 +84,44 @@ class NalUtilsTest {
         assertArrayEquals(annexB(h264), NalUtils.toAnnexB(lengthPrefixed(h264)))
         val already = annexB(h264)
         assertSame(already, NalUtils.toAnnexB(already))
+    }
+
+    // LiveFakes SYNTH_I264 / SYNTH_P264 shapes (copied locally; test stays self-contained).
+    private val synthI264 = sc4 + nal(0x67, 0x4D, 0x00, 0x28, size = 20) +
+        sc4 + nal(0x68, 0xCE, 0x3C, 0x80, size = 4) + sc4 + nal(0x65, 0x88, 0x84, size = 60)
+    private val synthP264 = sc4 + nal(0x41, 0x9A, size = 30)
+
+    @Test
+    fun `toAvcc rewrites Annex-B start codes into length prefixes and keeps already-AVCC as is`() {
+        assertArrayEquals(lengthPrefixed(h264), NalUtils.toAvcc(annexB(h264)))
+        // 3-byte start codes produce the same length-prefixed output.
+        assertArrayEquals(lengthPrefixed(h264), NalUtils.toAvcc(annexB(h264, byteArrayOf(0, 0, 1))))
+        assertArrayEquals(lengthPrefixed(h265), NalUtils.toAvcc(annexB(h265)))
+        // Already length-prefixed or unknown input is returned as the same instance.
+        val already = lengthPrefixed(h264)
+        assertSame(already, NalUtils.toAvcc(already))
+        val unknown = byteArrayOf(0x12, 0x34, 0x56)
+        assertSame(unknown, NalUtils.toAvcc(unknown))
+    }
+
+    @Test
+    fun `toAvcc and toAnnexB round trip is identity for single, multi and synthetic units`() {
+        val samples = listOf(
+            annexB(listOf(sps264)),
+            annexB(listOf(pps264)),
+            annexB(listOf(idr264)),
+            annexB(h264),
+            annexB(h265),
+            synthI264,
+            synthP264,
+        )
+        for (x in samples) {
+            // Annex-B -> AVCC -> Annex-B identity (content equality).
+            assertArrayEquals(x, NalUtils.toAnnexB(NalUtils.toAvcc(x)))
+            // The AVCC form is stable: toAnnexB of it round-trips back to the same AVCC bytes.
+            val avcc = NalUtils.toAvcc(x)
+            assertArrayEquals(avcc, NalUtils.toAvcc(NalUtils.toAnnexB(avcc)))
+        }
     }
 
     @Test
