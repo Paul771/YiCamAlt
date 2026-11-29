@@ -1,5 +1,5 @@
 // FILE: Mp4Recorder.kt
-// VERSION: 0.3.0
+// VERSION: 0.3.2
 // START_MODULE_CONTRACT
 //   PURPOSE: Record the live Annex-B video + AAC audio stream into MP4 files (REC-02) behind a MediaMuxer seam:
 //     one file per generation, one shared arrival clock with per-file re-baseline, the emitting thread never blocks.
@@ -35,6 +35,10 @@ import android.os.ParcelFileDescriptor
 import com.yicamalt.stream.AacConfig
 import com.yicamalt.stream.DecodableFrame
 import com.yicamalt.stream.NalUtils
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import timber.log.Timber
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -49,8 +53,11 @@ import java.util.concurrent.atomic.AtomicLong
 //   MediaMuxerSink - production MuxerSink: one MediaMuxer + descriptor per instance; MediaFormat built internally
 //     (csd-0/csd-1 keys from the normalized Annex-B list), muxer created at the first track open, started lazily at
 //     the first write, per-track monotonic guard, runCatching stop -> release -> descriptor close.
-//   RecorderStopResult - NotOpen | Closed(close) returned by Mp4Recorder.stop(); Closed(StopFailed) surfaces the
-//     muxer failure class of an aborted file to the coordinator (REC-02).
+//   RecorderStopResult - NotOpen | Closed(close) | TimedOut returned by Mp4Recorder.stop(); Closed(StopFailed)
+//     surfaces the muxer failure class of an aborted file; TimedOut warns the coordinator not to delete bytes on
+//     disk when a long HD moov flush exceeded STOP_WAIT_MS.
+//   RecorderSelfSplit - autonomous close event (reason, close) emitted on selfSplits when format-change or
+//     write-error closes the open file without an external split()/stop() call.
 //   RecorderStats - value-free counters: active, filesClosed, filesFailed, videoSamples, audioSamples, dropped, splits.
 //   RecorderPoster - worker seam: post(task) onto ONE serial worker, quit() releases it (idempotent).
 //   HandlerRecorderPoster - production RecorderPoster: lazily starts the named HandlerThread per the VideoDecoder
@@ -63,7 +70,13 @@ import java.util.concurrent.atomic.AtomicLong
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - GSD plan 08-01 Task 3: single feedAvcc feeding-format constant (Annex-B default,
+//   LAST_CHANGE: v0.3.2 - device stop-timeout fix: raise STOP_WAIT_MS from 1 s to 10 s (HD 1080p MediaMuxer
+//     stop()/moov flush took 1023 ms on Mi 9 and triggered a false NotOpen -> store.abort deletion) and distinguish
+//     TimedOut from NotOpen so a slow muxer close never deletes a valid recording.
+//   PREVIOUS: v0.3.1 - device drill 3 fix (REC-02): emit selfSplits (RecorderSelfSplit) when the recorder closes a
+//     file autonomously on format-change (HD<->SD) or write-error, so RecordingCoordinator finalizes the completed
+//     file and re-arms a fresh sink instead of leaving it IS_PENDING and aborting on user-stop.
+//   PREVIOUS: v0.3.0 - GSD plan 08-01 Task 3: single feedAvcc feeding-format constant (Annex-B default,
 //     NalUtils.toAvcc fallback branch) applied when a sample is handed to the sink on the media-recorder thread;
 //     csd entries normalized through NalUtils.toAnnexB before openVideoTrack. The plan 08-05 device probe may flip
 //     the constant; nothing else changes.
@@ -198,6 +211,15 @@ sealed interface RecorderStopResult {
     // No file was open at stop (nothing recorded, or an earlier split / failure already closed it).
     object NotOpen : RecorderStopResult
     data class Closed(val close: MuxerCloseResult) : RecorderStopResult
+    // Worker post succeeded, but flushing/stopping MediaMuxer exceeded STOP_WAIT_MS; do NOT abort the row.
+    object TimedOut : RecorderStopResult
+}
+
+data class RecorderSelfSplit(val reason: String, val close: MuxerCloseResult) {
+    companion object {
+        const val REASON_FORMAT_CHANGE = "format-change"
+        const val REASON_WRITE_ERROR = "write-error"
+    }
 }
 
 // Value-free counters snapshot for the coordinator / debug rows (Pitfall 1: dropped frames are stats, never resets).
@@ -298,6 +320,13 @@ class Mp4Recorder(
     @Volatile private var released = false
     @Volatile private var started = false
     @Volatile private var drainScheduled = false
+
+    private val _selfSplits = MutableSharedFlow<RecorderSelfSplit>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    // Autonomous file closes (format-change, write-error) emitted from the media-recorder worker without blocking.
+    val selfSplits: SharedFlow<RecorderSelfSplit> = _selfSplits.asSharedFlow()
 
     // Feeding-format device-probe switch (plan 08-01 Task 3; flipped only by the plan 08-05 probe): false feeds
     // Annex-B samples as-is (the FramePipeline emission shape), true routes video samples through
@@ -415,7 +444,7 @@ class Mp4Recorder(
     //   PURPOSE: End the recording: flush the queues, close the open file exactly once, report the outcome.
     //   INPUTS: none
     //   OUTPUTS: { RecorderStopResult - Closed(close) when a file was finalized (StopFailed surfaces the muxer
-    //     failure, Pitfall 2); NotOpen when no file was open }
+    //     failure, Pitfall 2); NotOpen when no file was open; TimedOut if muxer flush exceeded STOP_WAIT_MS }
     //   SIDE_EFFECTS: active=false immediately (taps stop enqueueing); a bounded-wait flush+close runs on the
     //     worker. Idempotent: repeated / concurrent stop() closes at most one file and never throws.
     //   LINKS: M-MEDIA-RECORD, M-LIVE-RECORD
@@ -435,9 +464,13 @@ class Mp4Recorder(
             }
             latch.countDown()
         }
-        if (!posted || !latch.await(BLOCKING_WAIT_MS, TimeUnit.MILLISECONDS)) {
-            Timber.w("[Media][recorder][BLOCK_RECORDER_STOP] result=timeout posted=%b", posted)
+        if (!posted) {
+            Timber.w("[Media][recorder][BLOCK_RECORDER_STOP] result=not-posted")
             return RecorderStopResult.NotOpen
+        }
+        if (!latch.await(STOP_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            Timber.w("[Media][recorder][BLOCK_RECORDER_STOP] result=timeout waitMs=%d", STOP_WAIT_MS)
+            return RecorderStopResult.TimedOut
         }
         val result = holder[0]
         Timber.i(
@@ -485,7 +518,7 @@ class Mp4Recorder(
             }
             latch.countDown()
         }
-        if (posted) latch.await(BLOCKING_WAIT_MS, TimeUnit.MILLISECONDS)
+        if (posted) latch.await(RELEASE_WAIT_MS, TimeUnit.MILLISECONDS)
         videoQueue.clear()
         audioQueue.clear()
         poster.quit()
@@ -522,7 +555,8 @@ class Mp4Recorder(
         // REC-02 defense in depth: a key frame whose stream identity differs from the open file's closes the file
         // BEFORE the new format is written, so HD<->SD never mixes formats even without an external split signal.
         if (fileOpen && frame.isKeyFrame && identityChanged(frame)) {
-            closeFile("format-change", ANCHOR_SPLIT)
+            splits.incrementAndGet()
+            closeFile(RecorderSelfSplit.REASON_FORMAT_CHANGE, ANCHOR_SPLIT, notifySelfSplit = true)
         }
         if (!fileOpen) {
             if (sessionSink == null) {
@@ -584,7 +618,7 @@ class Mp4Recorder(
     private fun onWriteFailure(e: Throwable) {
         skipped.incrementAndGet()
         Timber.w("[Media][recorder][BLOCK_RECORDER_DROP] reason=write-error error=%s", e.javaClass.simpleName)
-        closeFile("write-error", ANCHOR_SPLIT)
+        closeFile(RecorderSelfSplit.REASON_WRITE_ERROR, ANCHOR_SPLIT, notifySelfSplit = true)
     }
 
     private fun skip(reason: String) {
@@ -659,7 +693,7 @@ class Mp4Recorder(
     }
 
     // START_BLOCK_RECORDER_CLOSE_FILE
-    private fun closeFile(reason: String, anchor: String) {
+    private fun closeFile(reason: String, anchor: String, notifySelfSplit: Boolean = false) {
         if (!fileOpen) return
         fileOpen = false
         fileVideoTrack = null
@@ -683,6 +717,9 @@ class Mp4Recorder(
                 filesFailed.incrementAndGet()
                 filesClosed.incrementAndGet()
             }
+        }
+        if (notifySelfSplit) {
+            _selfSplits.tryEmit(RecorderSelfSplit(reason, result))
         }
         if (anchor == ANCHOR_STOP) {
             Timber.w(
@@ -751,7 +788,10 @@ class Mp4Recorder(
         const val THREAD_NAME = "media-recorder"
         const val AAC_MIME = "audio/mp4a-latm"
         const val QUEUE_CAPACITY = 96
-        const val BLOCKING_WAIT_MS = 1_000L
+        // HD 1080p MediaMuxer.stop()/moov flush on flash took >1 s on Mi 9; keep stop wait generous on io while
+        // keeping teardown release() short.
+        const val STOP_WAIT_MS = 10_000L
+        const val RELEASE_WAIT_MS = 2_000L
         const val ANCHOR_SPLIT = "split"
         const val ANCHOR_STOP = "stop"
     }

@@ -1,5 +1,5 @@
 // FILE: RecordingCoordinator.kt
-// VERSION: 0.1.0
+// VERSION: 0.1.2
 // START_MODULE_CONTRACT
 //   PURPOSE: Session-scoped lifecycle port over the live supervisor (REC-01 app layer, D-03): one recording per
 //     open live screen — instant start (D-02), disk pre-flight (D-05), one file per generation (REC-02 reset
@@ -35,6 +35,7 @@ import android.net.Uri
 import com.yicamalt.media.MediaMuxerSink
 import com.yicamalt.media.Mp4Recorder
 import com.yicamalt.media.MuxerCloseResult
+import com.yicamalt.media.RecorderSelfSplit
 import com.yicamalt.media.RecorderStopResult
 import com.yicamalt.media.RecordingFinalResult
 import com.yicamalt.media.RecordingOpenResult
@@ -68,7 +69,12 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 08-03 Task 1: created. INVARIANTS: every finalize success calls onSaved
+//   LAST_CHANGE: v0.1.2 - handle RecorderStopResult.TimedOut without calling store.abort (preserves bytes on disk
+//     if a slow muxer close ever exceeds STOP_WAIT_MS).
+//   PREVIOUS: v0.1.1 - device drill 3 fix (REC-02): subscribe to recorder.selfSplits (format-change HD<->SD,
+//     write-error) so autonomous closes finalize the completed file and re-arm the next sink instead of aborting
+//     File 1 on stop(); harden beginFile/teardownOnce sessionEnded guard against late re-arms.
+//   PREVIOUS: v0.1.0 - GSD plan 08-03 Task 1: created. INVARIANTS: every finalize success calls onSaved
 //     (including D-04 auto-stops); value-free logs ([LiveView][record][BLOCK_REC_*]) never carry a URI, path,
 //     file name or camera name (T-8-06); no exception crosses the coordinator boundary (orchestration bodies are
 //     wrapped -> Failed(INTERNAL)); teardown order is recorder.stop (tap passivity flips with it) -> store.
@@ -163,6 +169,10 @@ class RecordingCoordinator(
             // REC-02: a decoder reset closes exactly the current file; the next file re-arms with a fresh
             // target/sink and a re-evaluated audio decision (D-02 per file).
             resetEvents.collect { onDecoderReset() }
+        }
+        scope.launch {
+            // REC-02: autonomous engine closes (format-change HD<->SD, write-error) finalize cleanly and re-arm.
+            recorder.selfSplits.collect { event -> onSelfSplit(event) }
         }
         scope.launch {
             supervisorState.collect { s ->
@@ -260,6 +270,7 @@ class RecordingCoordinator(
     // START_BLOCK_REC_START
     private suspend fun beginFile(fromUser: Boolean) {
         gate.withLock {
+            if (!fromUser && (closed || sessionEnded || _state.value !is RecordingState.Recording)) return@withLock
             // Busy = an open store target (or a teardown in progress). Recording state alone is NOT busy: it is
             // session-level and stays Recording between files, which is exactly when the REC-02 re-arm must open.
             if (target != null || _state.value is RecordingState.Saving) return@withLock
@@ -369,9 +380,14 @@ class RecordingCoordinator(
                     _state.value = RecordingState.Idle
                     Timber.i("[LiveView][record][BLOCK_REC_AUTO_STOP] event=no-file")
                 }
+                RecorderStopResult.TimedOut -> {
+                    // Worker is still finishing a slow muxer close: never delete bytes from disk (D-04).
+                    _state.value = RecordingState.Failed(RecordingErrorKind.MUXER)
+                    Timber.w("[LiveView][record][BLOCK_REC_FAIL] kind=%s result=stop-timeout", RecordingErrorKind.MUXER.name)
+                }
             }
             target = null
-            if (!userRequested) sessionEnded = true
+            sessionEnded = true
         }
     }
     // END_BLOCK_REC_AUTO_STOP
@@ -404,23 +420,52 @@ class RecordingCoordinator(
                     store.abort(t)
                     Timber.i("[LiveView][record][BLOCK_REC_SPLIT] result=no-file reason=%s", REASON_RESET)
                 }
-                failedClose -> {
-                    store.abort(t)
-                    Timber.w("[LiveView][record][BLOCK_REC_FAIL] result=split-close-failed reason=%s", REASON_RESET)
-                }
-                else -> {
-                    val finalResult = store.finalize(t)
-                    if (finalResult is RecordingFinalResult.Saved) {
-                        Timber.i("[LiveView][record][BLOCK_REC_SAVED] event=saved")
-                        runCatching { onSaved(t.uri) }
-                    } else {
-                        // A failed visibility flip keeps the row (D-04); the next generation still starts.
-                        Timber.w("[LiveView][record][BLOCK_REC_FAIL] result=finalize reason=%s", REASON_RESET)
-                    }
-                }
+                failedClose -> settleSplitTarget(t, MuxerCloseResult.StopFailed("SplitFailed"), REASON_RESET)
+                else -> settleSplitTarget(t, MuxerCloseResult.Stopped, REASON_RESET)
             }
             target = null
         }
+        rearmIfRecording()
+    }
+
+    private suspend fun onSelfSplit(event: RecorderSelfSplit) {
+        if (closed) return
+        var rearm = false
+        gate.withLock {
+            val t = target ?: return@withLock
+            Timber.d("[LiveView][record][BLOCK_REC_SPLIT] event=self reason=%s", event.reason)
+            settleSplitTarget(t, event.close, event.reason)
+            target = null
+            if (event.reason == RecorderSelfSplit.REASON_WRITE_ERROR) {
+                sessionEnded = true
+                _state.value = RecordingState.Failed(RecordingErrorKind.MUXER)
+            } else {
+                rearm = !closed && !sessionEnded && _state.value is RecordingState.Recording
+            }
+        }
+        if (rearm) rearmIfRecording()
+    }
+
+    private suspend fun settleSplitTarget(t: RecordingTarget, close: MuxerCloseResult, reason: String) {
+        when (close) {
+            is MuxerCloseResult.Stopped -> {
+                val finalResult = store.finalize(t)
+                if (finalResult is RecordingFinalResult.Saved) {
+                    Timber.i("[LiveView][record][BLOCK_REC_SAVED] event=saved")
+                    runCatching { onSaved(t.uri) }
+                } else {
+                    // A failed visibility flip keeps the row (D-04); the next generation still starts.
+                    Timber.w("[LiveView][record][BLOCK_REC_FAIL] result=finalize reason=%s", reason)
+                }
+            }
+            is MuxerCloseResult.StopFailed -> {
+                store.abort(t)
+                Timber.w("[LiveView][record][BLOCK_REC_FAIL] result=split-close-failed reason=%s", reason)
+            }
+        }
+    }
+
+    private suspend fun rearmIfRecording() {
         // Re-arm OUTSIDE the gate (Mutex is not reentrant): beginFile re-checks everything under the gate.
         if (!closed && !sessionEnded && _state.value is RecordingState.Recording) {
             runCatching { beginFile(fromUser = false) }

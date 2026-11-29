@@ -40,6 +40,9 @@ import com.yicamalt.live.pUnit
 import com.yicamalt.media.AudioOutStatus
 import com.yicamalt.media.DecoderStatus
 import com.yicamalt.media.Mp4Recorder
+import com.yicamalt.media.MuxerCloseResult
+import com.yicamalt.media.RecorderSelfSplit
+import com.yicamalt.media.RecorderStopResult
 import com.yicamalt.media.RecordingAudioTap
 import com.yicamalt.media.RecordingSpec
 import com.yicamalt.media.RecordingVideoTap
@@ -991,6 +994,46 @@ class LiveViewModelTest {
         assertTrue(fakeRec.splitCalls.isNotEmpty())
         assertEquals(true, fakeRec.startCalls.last().second)
         recorder.assertMarkerAppeared("BLOCK_REC_SPLIT")
+    }
+
+    @Test
+    fun `format change self split finalizes file 1 and re arms file 2 without aborting`() = vmTest {
+        val v = recordingVm()
+        val events = collectEvents(v)
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(1, recStore.openCalls)
+
+        // Simulate HD<->SD format-change autonomous close from Mp4Recorder: File 1 finalizes cleanly, File 2 opens.
+        assertTrue(fakeRec.selfSplits.tryEmit(RecorderSelfSplit(RecorderSelfSplit.REASON_FORMAT_CHANGE, MuxerCloseResult.Stopped)))
+        runCurrent()
+        assertEquals(1, recStore.finalizeCalls)
+        assertEquals(0, recStore.abortCalls)
+        assertEquals(2, recStore.openCalls)
+        assertEquals(2, fakeRec.startCalls.size)
+        assertTrue(v.snap().recActive)
+        assertTrue(events.any { it is LiveEvent.RecordingSaved && it.text == LiveViewTexts.REC_SAVED })
+
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(2, recStore.finalizeCalls)
+        assertEquals(0, recStore.abortCalls)
+    }
+
+    @Test
+    fun `stop timeout preserves the store row instead of aborting`() = vmTest {
+        val v = recordingVm()
+        val events = collectEvents(v)
+        v.toggleRecording()
+        runCurrent()
+        assertTrue(v.snap().recActive)
+        fakeRec.stopResult = RecorderStopResult.TimedOut
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(0, recStore.abortCalls)
+        assertEquals(0, recStore.finalizeCalls)
+        assertFalse(v.snap().recActive)
+        assertEquals(LiveEvent.Toast(LiveViewTexts.REC_FAILED), events.last())
     }
 
     @Test

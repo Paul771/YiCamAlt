@@ -18,6 +18,10 @@ import com.yicamalt.stream.AacFrameSink
 import com.yicamalt.stream.DecodableFrame
 import com.yicamalt.stream.DecodableFrameSink
 import com.yicamalt.stream.VideoCodec
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -379,7 +383,9 @@ class Mp4RecorderTest {
     }
 
     @Test
-    fun `identity change closes the file before the new format is written`() {
+    fun `identity change closes the file before the new format is written`() = runBlocking {
+        val selfSplits = mutableListOf<RecorderSelfSplit>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { recorder.selfSplits.collect { selfSplits += it } }
         recorder.start(sink, audioEnabled = false)
         poster.awaitIdle()
         withWorkerBlocked {
@@ -402,6 +408,8 @@ class Mp4RecorderTest {
 
         val stop = recorder.stop()
         assertTrue(stop is RecorderStopResult.NotOpen)
+        yield()
+        job.cancel()
 
         assertEquals(1, sink.closes.size)
         assertEquals("format-change", sink.closes[0].why)
@@ -411,6 +419,7 @@ class Mp4RecorderTest {
         assertTrue(sink.videoWrites.none { it.ptsUs < 0L })
         assertEquals(1, recorder.stats().filesClosed)
         assertEquals(0, recorder.stats().filesFailed)
+        assertEquals(listOf(RecorderSelfSplit(RecorderSelfSplit.REASON_FORMAT_CHANGE, MuxerCloseResult.Stopped)), selfSplits)
     }
 
     @Test

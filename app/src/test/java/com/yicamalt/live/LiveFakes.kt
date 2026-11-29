@@ -22,6 +22,7 @@ import com.yicamalt.camera.TransportType
 import com.yicamalt.media.Mp4Recorder
 import com.yicamalt.media.MuxerCloseResult
 import com.yicamalt.media.MuxerSink
+import com.yicamalt.media.RecorderSelfSplit
 import com.yicamalt.media.RecorderStats
 import com.yicamalt.media.RecorderStopResult
 import com.yicamalt.media.RecordingFinalResult
@@ -44,10 +45,12 @@ import com.yicamalt.stream.VideoUnit
 import com.yicamalt.stream.VideoUnitSink
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 
 // START_MODULE_MAP
@@ -275,11 +278,16 @@ class FakeMp4Recorder {
         private set
     val startCalls = mutableListOf<Pair<MuxerSink, Boolean>>()
     val splitCalls = mutableListOf<Pair<String, Boolean?>>()
+    val selfSplits = MutableSharedFlow<RecorderSelfSplit>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     var stopCalls = 0
     var stopResult: RecorderStopResult = RecorderStopResult.Closed(MuxerCloseResult.Stopped)
 
     private val impl: Mp4Recorder = mockk(relaxed = true) {
         every { active } answers { this@FakeMp4Recorder.active }
+        every { selfSplits } returns this@FakeMp4Recorder.selfSplits.asSharedFlow()
         every { start(any(), any()) } answers {
             this@FakeMp4Recorder.active = true
             this@FakeMp4Recorder.startCalls += firstArg<MuxerSink>() to secondArg<Boolean>()
