@@ -5,16 +5,16 @@ milestone_name: Управление камерой и медиа
 current_phase: 08
 current_phase_name: Запись live-стрима в MP4
 status: executing
-stopped_at: Completed 08-02-PLAN.md
-last_updated: "2026-11-29T09:37:11.954Z"
+stopped_at: Completed 08-03-PLAN.md
+last_updated: "2026-11-29T14:13:47.677Z"
 last_activity: 2026-11-29
 last_activity_desc: Phase 08 execution started
-state_head: 3ddb221ae5272088c75edb46e36ce3d7d863534e
+state_head: 20969920a91827dc4a64c53df938015f53b9e167
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 5
-  completed_plans: 2
+  completed_plans: 3
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 08 (Запись live-стрима в MP4) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Ready to execute
 Last activity: 2026-11-29 — Phase 08 execution started
 
@@ -59,6 +59,7 @@ Progress: [░░░░░░░░░░] 0%
 |------|----------|-------|-------|
 | Phase 08 P01 | 42 min | 3 tasks | 6 files |
 | Phase 08 P02 | 10min | 2 tasks | 2 files |
+| Phase 08 P03 | 16 min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,10 @@ Recent decisions affecting current work:
 - [Phase 08]: RecordingStore: two-phase MediaStore lifecycle - pending Movies/YiCamAlt row + rw descriptor at open, IS_PENDING flip at finalize (no-op on 26-28), delete-row-on-failure at abort; descriptor ownership stays with MuxerSink.close()
 - [Phase 08]: RecordingSpec never puts camera data in file names (YiCamAlt_yyyyMMdd_HHmmss.mp4); needsPreFlight(50MiB) is the D-05 disk guard; store logs are value-free [Media][recstore][BLOCK_REC_*]
 - [Phase 08]: finalize() recomputes usePending per SDK_INT (RecordingTarget carries no usePending flag per plan signature); NotReady stays VM/coordinator-owned, store impl never returns it (SnapshotSaver convention)
+- [Phase 08]: D-02 audio decision = audioSeenAtMs != null (known-true once an AAC frame exists; the AUDIO_PROBE_MS window governs only the pre-first-frame unknown period)
+- [Phase 08]: D-03 auto-stop trigger set = plan-enumerated supervisor states (Waiting/Exhausted/AuthFailed/Kicked/Fatal/Stopped); Connecting/NoNetwork/Idle never stop a recording
+- [Phase 08]: REC-02 split completion detected via RecorderStats deltas with a bounded poll; timeout = no file for this generation -> abort the empty row; FinalizeFailed keeps the row (D-04 never lose the file)
+- [Phase 08]: Coordinator busy-guard is target != null (state stays Recording between files; target-null after a split is the re-arm window); orchestration runs on a coordinator-owned non-cancelled worker scope (supervisor closer precedent)
 
 ### Pending Todos
 
@@ -106,8 +111,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-29T09:37:11.904Z
-Stopped at: Completed 08-02-PLAN.md
+Last session: 2026-11-29T14:13:47.628Z
+Stopped at: Completed 08-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
