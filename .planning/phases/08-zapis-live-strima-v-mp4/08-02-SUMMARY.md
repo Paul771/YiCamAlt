@@ -215,3 +215,9 @@ None - no external service configuration required.
 ---
 *Phase: 08-zapis-live-strima-v-mp4*
 *Completed: 2026-11-29*
+
+## Self-Check: PASSED
+
+All 3 declared files exist on disk; all 3 plan commits (07cc828, 687cb37, f9dfbb2) are ancestors of HEAD;
+evaluation-scope resolves 3 commits on this branch; scoped suites (RecordingStoreTest 6/0,
+SnapshotSaverTest 4/0) and the full suite (1127 tests, 0 failures) green.
