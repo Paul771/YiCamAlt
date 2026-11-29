@@ -295,3 +295,9 @@ None - no external service configuration required.
 ---
 *Phase: 08-zapis-live-strima-v-mp4*
 *Completed: 2026-11-29*
+
+## Self-Check: PASSED
+
+All 5 declared files exist on disk; all 5 plan commits are ancestors of HEAD; scoped JVM suites
+(Mp4RecorderTest 8 scenarios, NalUtilsTest round-trip vectors) and the full suite (1121 tests,
+0 failures) green; SUMMARY committed before narration per the sequential close-out order.
