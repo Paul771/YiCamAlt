@@ -24,10 +24,12 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.os.Build
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -49,6 +51,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -104,6 +108,7 @@ import timber.log.Timber
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // START_MODULE_MAP
 //   LiveViewScreen - live view of one camera: TextureView video, badge, sound / HD-SD / REC (D-06) / snapshot / fullscreen controls,
@@ -112,11 +117,16 @@ import java.time.format.DateTimeFormatter
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 08-04 Task 1: REC in the live-overlay controls row (D-06): a REC IconButton in the
-//     existing row (sound / quality / REC / snapshot / fullscreen order), FiberManualRecord when idle and
-//     StopCircle while ui.recActive, onClick -> viewModel.toggleRecording() (no screen-side state); the row's
-//     existing visibility shows it in portrait and fullscreen. Task 2 of the same plan adds the REC indicator chip
-//     and the saved-recording chip (D-07/D-08).
+//   LAST_CHANGE: v0.4.0 - GSD plan 08-04: REC in the live overlay (D-06/D-07/D-08). Task 1: a REC IconButton in the
+//     existing controls row (sound / quality / REC / snapshot / fullscreen order), FiberManualRecord when idle and
+//     StopCircle while ui.recActive (RecAccent red), onClick -> viewModel.toggleRecording() (no screen-side state);
+//     the row's existing visibility shows it in portrait and fullscreen. Task 2: the REC indicator chip
+//     (red dot + mm:ss / h:mm:ss duration over ui.recSeconds, D-05: always visible for the whole recording) and the
+//     one-shot clickable «Запись сохранена» chip on LiveEvent.RecordingSaved, both in the badge overlay Column; tap
+//     opens the MP4 in the system player (ACTION_VIEW + setDataAndType(uri, "video/mp4") +
+//     FLAG_GRANT_READ_URI_PERMISSION, BLOCK_SAVED_OPEN); auto-hide after ~4 s (REC_SAVED_AUTOHIDE_MS; a platform
+//     Toast is not reliably tappable on API 30+). REC_FAILED / REC_NOT_READY / REC_STORAGE stay plain Toasts. The
+//     uri never appears in any log (T-8-08).
 //   PREV_CHANGE: v0.3.0 - GSD plan 05-05: initialArchiveMs (default null keeps every call site): after open() the
 //     same LaunchedEffect(deviceId, initialArchiveMs) calls LiveViewModel.openAt once per screen entry; the Toast
 //     collector now starts first so the synchronous hidden-archive Toast is not lost. Log hasOpenAt only.
@@ -138,6 +148,7 @@ private val OverlayBg = Color(0x88000000)
 private val RecAccent = Color(0xFFFF5252)
 private val RecordingLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 private const val NOW_TICK_MS = 30_000L
+private const val REC_SAVED_AUTOHIDE_MS = 4_000L
 
 private fun Context.findActivity(): Activity? {
     var c: Context? = this
@@ -153,6 +164,46 @@ private fun badgeColor(tone: BadgeTone): Color = when (tone) {
     BadgeTone.WARN -> BadgeWarn
     BadgeTone.ERROR -> BadgeError
     BadgeTone.NEUTRAL -> BadgeNeutral
+}
+
+// START_CONTRACT: recDurationText
+//   PURPOSE: REC duration text (D-07): mm:ss, switching to HH:mm:ss once the recording passes 1 h.
+//   INPUTS: { seconds: Int - ui.recSeconds from the view model's 1 s TICK refresh loop }
+//   OUTPUTS: { String - "mm:ss" below 1 h (e.g. 00:07), "HH:mm:ss" at 1 h and above (e.g. 01:02:05) }
+//   SIDE_EFFECTS: none
+//   LINKS: M-UI-LIVEVIEW, M-LIVE-RECORD
+// END_CONTRACT: recDurationText
+private fun recDurationText(seconds: Int): String {
+    val h = seconds / 3_600
+    val m = (seconds % 3_600) / 60
+    val s = seconds % 60
+    return if (h > 0) {
+        String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.ROOT, "%02d:%02d", m, s)
+    }
+}
+
+// START_CONTRACT: openSavedRecording
+//   PURPOSE: Open a saved MP4 in the system player (D-08): ACTION_VIEW with a video/mp4 read grant.
+//   INPUTS: { context: Context - app context; uri: Uri - the recording store's content uri, UI-only }
+//   OUTPUTS: { Unit }
+//   SIDE_EFFECTS: may start the system player activity; a start failure is a value-free log line - the uri is never
+//     logged (T-8-08).
+//   LINKS: M-MEDIA-RECORD (RecordingStore uri), LiveEvent.RecordingSaved, M-UI-LIVEVIEW
+// END_CONTRACT: openSavedRecording
+private fun openSavedRecording(context: Context, uri: Uri) {
+    // START_BLOCK_SAVED_OPEN
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "video/mp4")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+    }.onFailure {
+        Timber.d("[LiveView][screen][BLOCK_SAVED_OPEN] result=player-start-failed")
+    }
+    // END_BLOCK_SAVED_OPEN
 }
 
 // START_CONTRACT: LiveViewScreen
@@ -189,17 +240,26 @@ fun LiveViewScreen(
     }
 
     // START_BLOCK_BIND_LIVE
-    // The Toast collector is declared first so it subscribes before open / openAt can emit (the hidden-archive Toast
-    // of openAt is emitted synchronously, events have no replay).
+    // The Toast / event collector is declared first so it subscribes before open / openAt can emit (the
+    // hidden-archive Toast of openAt is emitted synchronously, events have no replay).
+    var recSaved by remember { mutableStateOf<LiveEvent.RecordingSaved?>(null) }
+    // START_BLOCK_SAVED_CHIP_STATE
+    // D-08: one-shot saved-recording chip state, cleared on tap or after ~4 s (REC_SAVED_AUTOHIDE_MS).
     LaunchedEffect(viewModel) {
         viewModel.events.collect { e ->
             when (e) {
                 is LiveEvent.Toast -> Toast.makeText(context, e.text, Toast.LENGTH_SHORT).show()
-                // D-08 saved toast + open intent are wired by plan 08-04 (saved-recording chip); nothing to show yet.
-                is LiveEvent.RecordingSaved -> Unit
+                is LiveEvent.RecordingSaved -> recSaved = e
             }
         }
     }
+    LaunchedEffect(recSaved) {
+        if (recSaved != null) {
+            delay(REC_SAVED_AUTOHIDE_MS)
+            recSaved = null
+        }
+    }
+    // END_BLOCK_SAVED_CHIP_STATE
     // Once per screen entry: open, then the optional event -> SD jump (EVT-04).
     LaunchedEffect(deviceId, initialArchiveMs) {
         viewModel.open(deviceId, title)
@@ -446,6 +506,40 @@ fun LiveViewScreen(
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.background(OverlayBg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    // REC indicator (D-07): red dot + duration while ui.recActive, styled like the archive label
+                    // chip; stays visible for the whole recording (D-05) in both orientations (same overlay layer).
+                    if (ui.recActive) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.background(OverlayBg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Box(modifier = Modifier.size(10.dp).background(RecAccent, CircleShape))
+                            Text(
+                                recDurationText(ui.recSeconds),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                    // D-08: saved-recording chip: a one-shot clickable overlay chip instead of a platform Toast
+                    // (not reliably tappable on API 30+); tap opens the file (BLOCK_SAVED_OPEN) and clears the
+                    // chip; otherwise the auto-hide LaunchedEffect (BLOCK_SAVED_CHIP_STATE) clears it after ~4 s.
+                    recSaved?.let { saved ->
+                        Text(
+                            saved.text,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier
+                                .background(OverlayBg, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    recSaved = null
+                                    openSavedRecording(context, saved.uri)
+                                }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
