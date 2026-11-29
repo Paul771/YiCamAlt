@@ -5,6 +5,17 @@
     <risk-1>Yi Cloud API может измениться без предупреждения — весь API-интерфейс инкапсулирован в M-HTTP с version-fallback layer.</risk-1>
     <risk-2>Video arrives over the vendor P2P libraries; I-frames are AES-encrypted with a key derived from the camera password (no cloud handshake). Native bring-up (M-P2P-NATIVE) is the riskiest module.</risk-2>
     <risk-3>Local RTSP discovery не работает из-за firewall NAT — требуется fallback к cloud relay.</risk-3>
+    <!-- THREADING ADDENDUM (Pitfall 9, GSD Phase 8 / plan 08-05) — shared pipeline threading rules.
+         BINDING FOR: Phases 9-14 of milestone v1.1 (every module that touches the stream/conveyers below).
+         Basis: .planning/research/PITFALLS.md Pitfall 9 + VideoDecoder / AacDecoder / FramePipeline contracts. -->
+    <ThreadingAddendum SRC="PITFALLS.md#pitfall-9" STATUS="binding" BINDING_FOR="Phases 9-14">
+      <rule-1>Каждый новый MODULE_CONTRACT называет свои потоки явно: кто владеет каким состоянием, что помечено @Volatile, что никогда не выполняется на reader-потоке P2P и на потоке медиа-пайплайна (VideoDecoder / AacDecoder contract style).</rule-1>
+      <rule-2>Codec / MediaCodec / MediaMuxer / MediaStore-состояние живёт только на собственном HandlerThread своего модуля: media-decoder (M-MEDIA-RENDER), media-audio (M-MEDIA-AUDIO), media-recorder (M-MEDIA-RECORD); новые модули называют свои нити в этом же именном семействе (media-*).</rule-2>
+      <rule-3>Координаторы (запись, talk-back, grid, уведомления) общаются через bounded drop-oldest очереди и StateFlow / SharedFlow; emitter никогда не блокируется (Pitfall 1); drop счётчик — метрика, не reset.</rule-3>
+      <rule-4>Разборка потоков упорядочена и идемпотентна: остановка выдачи -> закрытие аудио/трека -> release sink -> release link (runCatching вокруг платформенных stop/release; «stop-краш на частичном файле — ожидаем» для MediaMuxer); никогда не release() из coroutine-отмены параллельно с работающим writer-потоком.</rule-4>
+      <rule-5>Новые @Synchronized-поверхности на горячем пути пайплайна допустимы только с обоснованием двух-reader-потоков (ch2 I / ch3 P): текущие synchronized-поверхности FramePipeline.onVideoUnit / reset / expectGeneration — граница, новую синхронизацию добавляет consumer, а не pipeline.</rule-5>
+      <enforcement>Review-гейт каждой фазы Phases 9-14: владение потоками названо в MODULE_CONTRACT каждого нового модуля; soak-тест start/stop x20 чист от нативных падений (V-M-* сценарий).</enforcement>
+    </ThreadingAddendum>
   </ArchitectureNotes>
 
   <Modules>
@@ -1558,6 +1569,98 @@
       </notes>
     </M-TUTK-LINK>
 
+    <M-MEDIA-RECORD NAME="Mp4Recording" TYPE="UI_SUPPORT" LAYER="2" ORDER="22" STATUS="implemented">
+      <contract>
+        <purpose>Record the live H.264 stream into an MP4 in MediaStore Movies/YiCamAlt (GSD Phase 8, REC-01/REC-02): passive taps (copy + drop-oldest, emitter never blocks), Mp4Recorder engine on the media-recorder thread, one file per generation with per-file pts re-baseline, two-phase MediaStore persistence.</purpose>
+        <inputs>
+          <param name="DecodableFrame" type="annexB + csd + ptsUs (M-STREAM-CORE tap copy)" />
+          <param name="AacFrame" type="AacConfig + frame + ptsUs (D-01: only when an AAC frame was seen)" />
+          <param name="target" type="RecordingTarget (uri + rw descriptor + wall start, from RecordingStore.open)" />
+        </inputs>
+        <outputs>
+          <param name="mp4" type="MediaStore row under Movies/YiCamAlt (IS_PENDING flip at finalize)" />
+          <param name="stats" type="RecorderStats (frames, bytes, dropped, filesClosed, filesFailed)" />
+          <param name="close" type="RecorderStopResult.Closed(MuxerCloseResult Stopped | StopFailed)" />
+        </outputs>
+        <errors>
+          <error code="REC_STOP_FAILED" />
+          <error code="REC_STORAGE" />
+          <error code="REC_STORE_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-Mp4Recorder PURPOSE="Recording engine: bounded drop-oldest queues (copy at the tap), RecorderPoster worker seam with HandlerRecorderPoster on the named media-recorder thread, start(onVideoFrame/onAudioFrame)/split(reason, audioEnabled)/stop/release/stats; one shared arrival clock, per-file pts re-baseline to 0; stop keeps the recorder reusable for the next recording, release() is the permanent teardown (BLOCK_RECORDER_START, BLOCK_RECORDER_OPEN_FILE, BLOCK_RECORDER_PUMP, BLOCK_RECORDER_SAMPLE, BLOCK_RECORDER_QUEUE, BLOCK_RECORDER_CLOSE_FILE)" STATUS="implemented" />
+        <export-RecordingVideoTap PURPOSE="Passive tee over DecodableFrameSink: forwards to the pipeline first, copies into the recorder only while active; zero-cost off path (BLOCK_TAP_VIDEO)" STATUS="implemented" />
+        <export-RecordingAudioTap PURPOSE="Passive tee over AacFrameSink; audioSeenAtMs feeds the D-02 per-file audio decision (BLOCK_TAP_AUDIO)" STATUS="implemented" />
+        <type-MuxerCloseResult PURPOSE="MuxerSink.close() outcome: Stopped | StopFailed (StopFailed without throwing; a stop crash on a partial file is expected — Pitfall 2)" STATUS="implemented" />
+        <export-MuxerSink PURPOSE="Seam over MediaMuxer: openVideoTrack / openAudioTrack with csd, writeSampleData per track with a per-track monotonic guard; one MuxerSink per file" STATUS="implemented" />
+        <export-MediaMuxerSink PURPOSE="Production sink: MediaMuxer + ParcelFileDescriptor (one per instance), csd-0/csd-1 from the toAnnexB-normalized list, lazy start at first write, runCatching stop -> release -> descriptor close, idempotent never-throw close (BLOCK_MUXER_OPEN_TRACK, BLOCK_MUXER_WRITE, BLOCK_MUXER_CLOSE)" STATUS="implemented" />
+        <export-RecordingSpec PURPOSE="Pure store rules: RELATIVE_PATH Movies/YiCamAlt, MIME video/mp4, MIN_FREE_BYTES (D-05 pre-flight floor), fileName(time) YiCamAlt_yyyyMMdd_HHmmss.mp4 (never camera data), target(sdkInt): scoped + IS_PENDING (29+) / legacy permission (26-28), needsPreFlight" STATUS="implemented" />
+        <export-RecordingStore PURPOSE="Two-phase port: open() -> RecordingTarget(uri + descriptor + wallStartedMs), finalize(target), abort(target); IS_PENDING=1 at open, IS_PENDING=0 at finalize (no-op on 26-28), delete-row on failure/abort; descriptor ownership stays with MuxerSink.close() (BLOCK_REC_OPEN, BLOCK_REC_FINALIZE, BLOCK_REC_ABORT, BLOCK_TARGET_RULE, BLOCK_PRE_FLIGHT_RULE)" STATUS="implemented" />
+        <export-RecordingModule PURPOSE="Hilt @Binds @Singleton RecordingStore -> MediaStoreRecordingStore" STATUS="implemented" />
+        <fn-toAvcc PURPOSE="NalUtils.toAvcc in stream/NalUtils.kt (M-STREAM-CORE file, plan 08-01 Task 3): exact inverse of toAnnexB; the Annex-B vs AVCC feeding decision for video samples is the single feedAvcc constant in Mp4Recorder.kt — device-probed in plan 08-05, at most one flip" STATUS="implemented" />
+      </interface>
+      <depends>M-STREAM-CORE, M-MEDIA</depends>
+      <target>
+        <source>app/src/main/java/com/yicamalt/media/Mp4Recorder.kt</source>
+        <source>app/src/main/java/com/yicamalt/media/RecordingTap.kt</source>
+        <source>app/src/main/java/com/yicamalt/media/RecordingStore.kt</source>
+        <tests>app/src/test/java/com/yicamalt/media/Mp4RecorderTest.kt</tests>
+        <tests>app/src/test/java/com/yicamalt/media/RecordingStoreTest.kt</tests>
+      </target>
+      <observability>
+        <log-prefix>[Media]</log-prefix>
+        <critical-block>BLOCK_RECORDER_START, BLOCK_RECORDER_OPEN_FILE, BLOCK_RECORDER_PUMP, BLOCK_RECORDER_SAMPLE, BLOCK_RECORDER_QUEUE, BLOCK_RECORDER_CLOSE_FILE, BLOCK_MUXER_OPEN_TRACK, BLOCK_MUXER_WRITE, BLOCK_MUXER_CLOSE, BLOCK_TAP_VIDEO, BLOCK_TAP_AUDIO, BLOCK_REC_OPEN, BLOCK_REC_FINALIZE, BLOCK_REC_ABORT</critical-block>
+      </observability>
+      <verification-ref>V-M-MEDIA-RECORD</verification-ref>
+      <notes>
+        <note-1>2026-11-29 (GSD Phase 8, plans 08-01 + 08-02): implemented; JVM-proven (Mp4RecorderTest 8 scenarios incl. Pitfall 1 emitter-never-blocks, split + identity self-split + concurrent stop idempotence; RecordingStoreTest 6; NalUtilsTest toAvcc round-trip). ThreadingAddendum rule-2 thread name: media-recorder.</note-1>
+        <note-2>Device truth (Annex-B vs AVCC acceptance, MediaStore pending -> finalize visibility, ENOSPC, HD/SD mid-recording split) is plan 08-05 device verification (08-DEVICE-VERIFICATION.md); the feedAvcc constant in Mp4Recorder.kt is the single switch the probe may flip (default false = Annex-B).</note-2>
+      </notes>
+    </M-MEDIA-RECORD>
+
+    <M-LIVE-RECORD NAME="LiveRecording" TYPE="CORE_LOGIC" LAYER="1" ORDER="23" STATUS="implemented">
+      <contract>
+        <purpose>Session-scoped recording lifecycle (GSD Phase 8, REC-01/REC-02): RecordingCoordinator as a session port over LiveSessionSupervisor; REC-02 split/re-arm on pipeline generations, D-03 auto-stop triggers (session death + screen close), D-04 saved outcome on every finalize, D-05 storage pre-flight refusal; LiveViewModel REC wiring (toggle, REC indicator state, saved event, REC_* texts).</purpose>
+        <inputs>
+          <param name="supervisorState" type="LiveSessionSupervisorState (D-03 trigger set: Waiting / Exhausted / AuthFailed / Kicked / Fatal / Stopped)" />
+          <param name="resetEvents" type="SharedFlow of decoder resets (REC-02 split signal, one file per generation)" />
+          <param name="stats" type="RecorderStats deltas (split-completion poll: filesClosed / filesFailed)" />
+        </inputs>
+        <outputs>
+          <param name="state" type="RecordingState: Idle | Recording | Saving | Failed (+ RecordingErrorKind NOT_READY | DISK | STORE | MUXER | INTERNAL)" />
+          <param name="saved" type="onSaved(uri) from every finalize success incl. auto-stops -> LiveEvent.RecordingSaved(text, uri); uri reaches the UI only, never a log" />
+        </outputs>
+        <errors>
+          <error code="REC_NOT_READY" />
+          <error code="REC_STORAGE" />
+          <error code="REC_FAILED" />
+        </errors>
+      </contract>
+      <interface>
+        <export-RecordingCoordinator PURPOSE="Session port: bindSignals(resetEvents, supervisorState), start / stop(userRequested) / stopAndAwait / close; Mutex single-flight gate with busy = target != null (state stays Recording between files — the split re-arm window); worker scope survives closeScreen's scope cancel so a finalize always completes (BLOCK_REC_START, BLOCK_REC_SIGNALS, BLOCK_REC_SPLIT, BLOCK_REC_AUTO_STOP, BLOCK_REC_FAIL)" STATUS="implemented" />
+        <type-RecordingState PURPOSE="Idle | Recording | Saving | Failed; per-file audio decision = audioSeenAtMs != null (D-01/D-02: start instantly, video-only until an AAC frame existed, next file carries audio)" STATUS="implemented" />
+        <type-RecordingErrorKind PURPOSE="NOT_READY | DISK | STORE | MUXER | INTERNAL" STATUS="implemented" />
+        <export-RecordingSaved PURPOSE="LiveEvent.RecordingSaved(text, uri): D-08 saved outcome event; the uri is UI-only and must never appear in a Timber statement (T-8-08 redaction rule)" STATUS="implemented" />
+        <fn-toggleRecording PURPOSE="LiveViewModel REC toggle with the saveSnapshot rendering guard (REC_NOT_READY) and the D-05 free-bytes pre-flight (REC_STORAGE)" STATUS="implemented" />
+      </interface>
+      <depends>M-LIVE-SESSION, M-MEDIA-RECORD</depends>
+      <target>
+        <source>app/src/main/java/com/yicamalt/live/RecordingCoordinator.kt</source>
+        <source>app/src/main/java/com/yicamalt/ui/live/LiveViewModel.kt</source>
+        <tests>app/src/test/java/com/yicamalt/ui/live/LiveViewModelTest.kt</tests>
+      </target>
+      <observability>
+        <log-prefix>[LiveView]</log-prefix>
+        <critical-block>BLOCK_REC_START, BLOCK_REC_SIGNALS, BLOCK_REC_SPLIT, BLOCK_REC_AUTO_STOP, BLOCK_REC_FAIL</critical-block>
+      </observability>
+      <verification-ref>V-M-LIVE-RECORD</verification-ref>
+      <notes>
+        <note-1>2026-11-29 (GSD Phase 8, plan 08-03): coordinator + LiveViewModel wiring implemented; JVM: 9 LiveViewModelTest recording cases (toggle start/stop with the saved event, closeScreen auto-stop, session-death auto-stop, reset split + re-arm, per-file audio decision, disk refusal, no-uri-in-logs). REC-02 split-completion polling via RecorderStats deltas with a bounded 1 s poll; abort removes a never-opened pending row.</note-1>
+        <note-2>Device end-to-end (REC button -> red dot + counter -> Movies/YiCamAlt -> player from the saved chip) is plan 08-05 device verification (08-DEVICE-VERIFICATION.md) per the flagged shared REQ-REC-01/REC-02.</note-2>
+      </notes>
+    </M-LIVE-RECORD>
+
   </Modules>
 
   <DataFlow>
@@ -1717,6 +1820,7 @@
       <phase-note>2026-11-14: GSD Phase 6 (06-release-build) implemented; M-RELEASE-BUILD implemented (signed release 1.0.0, R8 off, external key, clean-clone check); final device regression H-R1..H-R14 + H-D1 (06-DEVICE-VERIFICATION.md): H-R1..2, 4..8, 10..13 passed, H-R3 (TNP live sound), H-R9 (TUTK SD archive list), H-R14 (SELinux audit finding) documented as gaps.</phase-note>
       <phase-note>2026-11-14: GSD Phase 7 (07-regression-fixes) implemented; addresses regression gaps from v1.0.0: LIVE-06 (H-R3: TNP live audio routing via AudioTrack USAGE_MEDIA/CONTENT_TYPE_MUSIC for MIUI), SD-01 (H-R9: TUTK SD archive index buffer expanded to 8192 B), EVT-04 (H-R10: FrameAssembler gap recovery eliminating 3-5s slideshow stutter during SD archive playback), LIVE-07 (Relay default SD quality), and calendar past-day selection. Release 1.0.1 (versionCode 10001).</phase-note>
       <phase-note>2026-11-15: GSD Phase 7 update &amp; Release 1.0.2: 1) LIVE-06 (H-R3) fixed and verified on device: raw AAC frames fed to MediaCodec with KEY_IS_ADTS=1 eliminating zero-fill silence on Android 10+; 2) SD-02 (H-R9) timeline auto-seek: ArchiveCoordinator.selectDay and TimelineMath.initialCenter jump directly to first recorded segment on date selection; 3) Release 1.0.2 (versionCode 10002) verified and installed on Xiaomi Mi 9.</phase-note>
+      <phase-note>2026-11-29: GSD Phase 8 (08-zapis-live-strima-v-mp4, milestone v1.1) implemented: new modules M-MEDIA-RECORD (steps: taps + Mp4Recorder + RecordingStore) and M-LIVE-RECORD (RecordingCoordinator + LiveViewModel REC wiring), REC UI in M-UI-LIVEVIEW, NalUtils.toAvcc in M-STREAM-CORE. ThreadingAddendum (Pitfall 9) added in ArchitectureNotes, binding for Phases 9-14. Flows: recording rides DF-LIVE-VIEW (tap decorators at the DefaultMediaSession call site); device verification 08-DEVICE-VERIFICATION.md.</phase-note>
     </Phase-3>
 
     <Phase-4 name="Notifications &amp; Polish" status="pending">

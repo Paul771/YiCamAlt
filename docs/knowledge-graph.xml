@@ -852,6 +852,47 @@
       <change-summary phase="07-regression-fixes" plan="07-02" verification="jvm-passed">2026-11-14: TUTK IOCTRL_BUF_SIZE expanded to 8192 B to prevent truncation of multi-hour 793 index replies (SD-01); CalendarGrid and ArchiveCoordinator permit selection of any past date up to today (H-R8/9); SdIndexRepositoryTest 18, CalendarGridTest 7, ArchiveCoordinatorTest 29.</change-summary>
     </M-SD-ARCHIVE>
 
+    <M-MEDIA-RECORD NAME="Mp4Recording" TYPE="UI_SUPPORT" STATUS="implemented">
+      <purpose>MP4 recording of the live H.264 stream (GSD Phase 8, REC-01/REC-02): passive recording taps (copy + drop-oldest, emitter never blocks), Mp4Recorder engine on the media-recorder thread (one file per generation, per-file pts re-baseline, runCatching stop), two-phase MediaStore store (Movies/YiCamAlt, pending row + finalize/abort), NalUtils.toAvcc fallback behind the single feedAvcc device-probe constant (D-01/D-02 audio discipline lives in the coordinator).</purpose>
+      <path>app/src/main/java/com/yicamalt/media/Mp4Recorder.kt</path>
+      <path>app/src/main/java/com/yicamalt/media/RecordingTap.kt</path>
+      <path>app/src/main/java/com/yicamalt/media/RecordingStore.kt</path>
+      <path>app/src/main/java/com/yicamalt/stream/NalUtils.kt</path>
+      <depends>M-STREAM-CORE, M-MEDIA</depends>
+      <verification-ref>V-M-MEDIA-RECORD</verification-ref>
+      <annotations>
+        <export-Mp4Recorder PURPOSE="Recording engine: bounded drop-oldest queues, dedicated media-recorder worker via RecorderPoster, start/split/stop/release/stats, one shared arrival clock with per-file pts re-baseline, stop-crash tolerance (BLOCK_RECORDER_START, BLOCK_RECORDER_OPEN_FILE, BLOCK_RECORDER_PUMP, BLOCK_RECORDER_SAMPLE, BLOCK_RECORDER_QUEUE, BLOCK_RECORDER_CLOSE_FILE)" />
+        <export-RecordingVideoTap PURPOSE="Passive tee over DecodableFrameSink: forwards to the pipeline first, copies into the recorder only while active (BLOCK_TAP_VIDEO)" />
+        <export-RecordingAudioTap PURPOSE="Passive tee over AacFrameSink; audioSeenAtMs feeds the D-02 per-file audio decision (BLOCK_TAP_AUDIO)" />
+        <export-MuxerSink PURPOSE="Seam over MediaMuxer: openVideoTrack/openAudioTrack(csd), writeSampleData per track with the monotonic guard; a MuxerSink owns exactly one file" />
+        <export-MediaMuxerSink PURPOSE="Production sink: MediaMuxer + ParcelFileDescriptor (one per file), csd-0/csd-1 from the normalized Annex-B list, lazy start at first write, runCatching stop - release - descriptor close, idempotent never-throw close (BLOCK_MUXER_OPEN_TRACK, BLOCK_MUXER_WRITE, BLOCK_MUXER_CLOSE)" />
+        <type-MuxerCloseResult PURPOSE="Stopped(bytes) | StopFailed(reason) — a stop crash on a partial file is expected (Pitfall 2)" />
+        <export-RecordingSpec PURPOSE="Pure store rules: RELATIVE_PATH Movies/YiCamAlt, MIME video/mp4, MIN_FREE_BYTES pre-flight floor (D-05), fileName(time) YiCamAlt_yyyyMMdd_HHmmss.mp4 (never camera data), target(sdkInt) scoped + IS_PENDING (29+) vs legacy permission (26-28)" />
+        <export-RecordingStore PURPOSE="Two-phase port: open() -> RecordingTarget(uri + rw descriptor + wall start), finalize(target), abort(target); delete-row-on-failure (BLOCK_REC_OPEN, BLOCK_REC_FINALIZE, BLOCK_REC_ABORT, BLOCK_TARGET_RULE, BLOCK_PRE_FLIGHT_RULE)" />
+        <fn-toAvcc PURPOSE="NalUtils.toAvcc (M-STREAM-CORE file stream/NalUtils.kt, plan 08-01 Task 3): exact inverse of toAnnexB — length-prefixed fallback for the Annex-B video samples when feedAvcc is true; csd entries are always normalized through toAnnexB before openVideoTrack" />
+      </annotations>
+      <tests>app/src/test/java/com/yicamalt/media/Mp4RecorderTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/media/RecordingStoreTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/stream/NalUtilsTest.kt</tests>
+      <change-summary phase="08-zapis-live-strima-v-mp4" plan="08-01/08-02" verification="jvm-passed">2026-11-29: recording engine (taps, Mp4Recorder, MuxerSink/MediaMuxerSink, toAvcc + feedAvcc probe constant) and the two-phase store; JVM: Mp4RecorderTest 8, RecordingStoreTest 6, NalUtilsTest toAvcc vectors, full suite 1136/0. Annex-B vs AVCC device probe (feedAvcc) in plan 08-05; device drills in 08-DEVICE-VERIFICATION.md.</change-summary>
+    </M-MEDIA-RECORD>
+
+    <M-LIVE-RECORD NAME="LiveRecording" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Session-scoped recording lifecycle (GSD Phase 8, REC-01/REC-02): RecordingCoordinator as a session port over LiveSessionSupervisor — REC-02 split on resetEvents with a re-armed store target, D-03 auto-stop trigger set (session death + closeScreen), D-04 saved outcome from every finalize (incl. auto-stops), D-05 storage pre-flight refusal before start; plus the LiveViewModel REC wiring (toggle, REC indicator state, saved event with a UI-only uri, REC_* texts).</purpose>
+      <path>app/src/main/java/com/yicamalt/live/RecordingCoordinator.kt</path>
+      <path>app/src/main/java/com/yicamalt/ui/live/LiveViewModel.kt</path>
+      <depends>M-LIVE-SESSION, M-MEDIA-RECORD</depends>
+      <verification-ref>V-M-LIVE-RECORD</verification-ref>
+      <annotations>
+        <export-RecordingCoordinator PURPOSE="RecordingState StateFlow orchestration; binds resetEvents + supervisor state (BLOCK_REC_SIGNALS), start/stop/stopAndAwait/close (BLOCK_REC_START), split with stats-delta completion poll and fresh-target re-arm (BLOCK_REC_SPLIT), D-03 auto-stop triggers incl. closeScreen (BLOCK_REC_AUTO_STOP), idempotent ordered teardown (BLOCK_REC_FAIL)" />
+        <type-RecordingState PURPOSE="Idle | Recording | Saving | Failed on a StateFlow; per-file audio decision = audioSeenAtMs != null (D-01/D-02)" />
+        <type-RecordingErrorKind PURPOSE="NOT_READY | DISK | STORE | MUXER | INTERNAL" />
+        <fn-toggleRecording PURPOSE="LiveViewModel REC toggle with the saveSnapshot rendering guard; LiveViewTexts.REC_* toasts; LiveEvent.RecordingSaved(text, uri) carries the uri to the UI only — never logged (BLOCK_SNAPSHOT family convention, value-free [LiveView][record][BLOCK_REC_*] anchors)" />
+      </annotations>
+      <tests>app/src/test/java/com/yicamalt/ui/live/LiveViewModelTest.kt</tests>
+      <change-summary phase="08-zapis-live-strima-v-mp4" plan="08-03/08-05" verification="jvm-passed">2026-11-29: coordinator + VM wiring; JVM: 9 LiveViewModelTest recording cases, full suite 1136/0. Device end-to-end (button -> indicator -> Movies/YiCamAlt -> player) and the REC-02 drills stay 08-05 device work.</change-summary>
+    </M-LIVE-RECORD>
+
     <!-- CrossLinks: module dependencies -->
     <CrossLink from="M-HTTP" to="M-CONFIG" relation="uses for base URL config" />
     <CrossLink from="M-LOCAL-DB" to="M-CONFIG" relation="uses for DB config" />
@@ -941,5 +982,10 @@
     <CrossLink from="M-UI-LIVE-PROBE" to="M-SD-ARCHIVE" relation="uses" />
     <CrossLink from="M-RELEASE-BUILD" to="M-P2P-NATIVE" relation="uses extractVendorNatives / verifyVendorNatives" />
     <CrossLink from="M-RELEASE-BUILD" to="M-REPO-HYGIENE" relation="relies on the keystore and password rules" />
+    <CrossLink from="M-MEDIA-RECORD" to="M-STREAM-CORE" relation="passive recording taps over DecodableFrameSink / AacFrameSink in the pipeline; NalUtils.toAvcc fallback" />
+    <CrossLink from="M-MEDIA-RECORD" to="M-MEDIA" relation="module family: media recording joins the M-MEDIA media-service family (platform MediaMuxer + MediaStore)" />
+    <CrossLink from="M-LIVE-RECORD" to="M-LIVE-SESSION" relation="session-scoped port: supervisor state + resetEvents drive auto-stop and one-file-per-generation splits" />
+    <CrossLink from="M-LIVE-RECORD" to="M-MEDIA-RECORD" relation="drives Mp4Recorder taps/stop and the two-phase RecordingStore through the coordinator" />
+    <CrossLink from="M-UI-LIVEVIEW" to="M-LIVE-RECORD" relation="per-open coordinator + REC toggle/indicator/saved-chip wiring in LiveViewModel" />
   </Project>
 </KnowledgeGraph>

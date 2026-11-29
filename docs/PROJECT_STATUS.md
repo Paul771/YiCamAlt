@@ -28,6 +28,19 @@
 3. **Плавность архива SD (H-R10 / EVT-04):** в `VideoDecoder.kt` и `DecoderPolicy.kt` емкость очереди `QUEUE_CAPACITY` увеличена с 8 до 48 кадров (`holdCapacity` до 96). Устранены ложные переполнения очереди при UDP-всплесках чтения SD-карты, приводящие к постоянному сбросу пайплайна и показу кадров «раз в 1-3 сек».
 4. **Версия 1.0.2:** в `app/build.gradle.kts` установлены `versionCode = 10002` и `versionName = "1.0.2"`.
 
+### 0.12 GSD Phase 8 (v1.1): запись live-стрима в MP4 — контракты конвейера записи (2026-11-29)
+
+Модули записи реализованы (GSD 08-01..08-04, JVM 1136/0): `media/RecordingTap.kt` (RecordingVideoTap / RecordingAudioTap), `media/Mp4Recorder.kt` (Mp4Recorder, MuxerSink / MediaMuxerSink, single-constant `feedAvcc`), `media/RecordingStore.kt` (RecordingSpec + two-phase store, Hilt-биндинг), `live/RecordingCoordinator.kt` + `ui/live/LiveViewModel.kt` (toggle, REC-индикатор, saved-чип в LiveViewScreen). Контракты конвейера записи (обязательны для последующих v1.1-фаз, см. ThreadingAddendum в `docs/development-plan.xml`):
+
+1. **Tap пассивен (Pitfall 1):** tap копирует кадр (`copyOf`) в собственную bounded drop-oldest очередь и немедленно возвращается; emitter никогда не блокируется; muxing выполняется на собственной нити `media-recorder` (ни на `media-decoder`, ни на reader-потоках P2P). Дропнутые кадры — счётчик, не reset декодера.
+2. **Один файл на генерацию (REC-02):** файл открывается на первом keyframe с непустым csd текущей генерации; на изменение идентичности (mime/размер/csd), decoder reset (`resetEvents`) или смену `expectGeneration` текущий файл закрывается (`runCatching` stop — крах stop на частичном файле ожидаем), и следующий файл открывается на первом keyframe новой генерации. HD↔SD в середине записи = два файла, а не один испорченный.
+3. **PTS-ребейзинг на общий arrival-clock:** обе дорожки штампуются в момент постановки в очередь (единый clock рекордера); pts каждого файла начинается с 0 — arm-2 таймстемпы никогда не попадают в открытый файл (Pitfall 2, ARCHITECTURE F1 Risks).
+4. **runCatching-stop + MediaStore-жизненный цикл (D-04):** сбой любой ветки teardown не теряет запись: finalize при подтверждённом закрытии, abort с удалением pending-строки, ошибки не выбрасываются за границу координатора (RecorderStopResult / RecordingFinalResult).
+5. **Disk pre-flight перед стартом (D-05):** свободное место ниже `RecordingSpec.MIN_FREE_BYTES` (50 MiB) — старт отказывается состоянием REC_STORAGE, MediaStore-строка не открывается; лимит длительности записи отсутствует (D-05), REC-индикатор всегда виден (D-07).
+6. **Формат подачи видео:** `Annex-B/AVCC feeding format: TBD — resolved in Phase 8 device probe` (одна константа `feedAvcc` в `Mp4Recorder.kt`; fallback — `NalUtils.toAvcc`, 08-01 Task 3).
+
+Модули в GRACE-артефактах: M-MEDIA-RECORD, M-LIVE-RECORD (знание-граф, dev-plan, verification-plan). Устройство: физические дриллы REC-01/REC-02 — `.planning/phases/08-zapis-live-strima-v-mp4/08-DEVICE-VERIFICATION.md` (план 08-05, конец фазы). Камеры в именах файлов/логах — только пользовательские метки, без серийников (redaction rule).
+
 ### 0.10 GSD Phase 7: регрессионные исправления и релиз 1.0.1 (2026-11-14)
 
 Устранены 3 функциональных гэпа и сопутствующие замечания по результатам регрессии майлстоуна v1.0:
