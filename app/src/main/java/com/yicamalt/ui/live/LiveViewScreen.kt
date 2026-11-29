@@ -1,5 +1,5 @@
 // FILE: LiveViewScreen.kt
-// VERSION: 0.3.0
+// VERSION: 0.4.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Compose live view of one camera (M-UI-LIVEVIEW renderer): TextureView video with badge and controls drawn
 //     over the picture, fullscreen, pinch / pan / double-tap zoom, snapshot and lifecycle binding.
@@ -9,8 +9,10 @@
 //     (D-08); zoom up to 4x with clamped pan and fit / fill double tap (D-09); keepScreenOn while rendering;
 //     snapshot via TextureView.getBitmap(videoW, videoH) with the API 26-28 storage permission (LIVE-08);
 //     orientation and system bars restored on leave (D-10); SD archive panel under the video (D-01) with the day
-//     dialog, fullscreen overlay pause / «Живой» and a «Запись HH:mm:ss» label in the archive. Never shows or logs
-//     the device id or camera name.
+//     dialog, fullscreen overlay pause / «Живой» and a «Запись HH:mm:ss» label in the archive. Phase 8 REC UI: the
+//     record button in the overlay row (D-06), the red-dot REC indicator with the duration counter (D-07, always
+//     visible while recording) and the saved-recording chip with tap-to-open in the system player (D-08). Never
+//     shows or logs the device id or camera name; the recording uri exists only in the event and the Intent.
 //   DEPENDS: M-UI-LIVEVIEW (LiveViewModel, ZoomMath, ArchivePanel, DayPickerDialog), M-MEDIA-SNAPSHOT (via the view model)
 //   LINKS: M-UI-LIVEVIEW, V-M-UI-LIVEVIEW, M-UI-SHELL
 //   ROLE: RUNTIME
@@ -53,9 +55,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -102,15 +106,21 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 // START_MODULE_MAP
-//   LiveViewScreen - live view of one camera: TextureView video, badge, sound / HD-SD / snapshot / fullscreen controls,
-//     retry / connect, zoom gestures, lifecycle binding, archive panel / day dialog / fullscreen archive controls.
+//   LiveViewScreen - live view of one camera: TextureView video, badge, sound / HD-SD / REC (D-06) / snapshot / fullscreen controls,
+//     REC indicator chip + saved-recording chip in the badge overlay (D-07/D-08), retry / connect, zoom gestures,
+//     lifecycle binding, archive panel / day dialog / fullscreen archive controls.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - GSD plan 05-05: initialArchiveMs (default null keeps every call site): after open() the
+//   LAST_CHANGE: v0.4.0 - GSD plan 08-04 Task 1: REC in the live-overlay controls row (D-06): a REC IconButton in the
+//     existing row (sound / quality / REC / snapshot / fullscreen order), FiberManualRecord when idle and
+//     StopCircle while ui.recActive, onClick -> viewModel.toggleRecording() (no screen-side state); the row's
+//     existing visibility shows it in portrait and fullscreen. Task 2 of the same plan adds the REC indicator chip
+//     and the saved-recording chip (D-07/D-08).
+//   PREV_CHANGE: v0.3.0 - GSD plan 05-05: initialArchiveMs (default null keeps every call site): after open() the
 //     same LaunchedEffect(deviceId, initialArchiveMs) calls LiveViewModel.openAt once per screen entry; the Toast
 //     collector now starts first so the synchronous hidden-archive Toast is not lost. Log hasOpenAt only.
-//   PREV_CHANGE: v0.2.0 - GSD plan 04-07: archive panel under the video (D-01), day dialog, overlay pause / «Живой»
+//   PREVIOUS: v0.2.0 - GSD plan 04-07: archive panel under the video (D-01), day dialog, overlay pause / «Живой»
 //     in fullscreen (portrait keeps them in the panel only). TextureView slot, zoom, snapshot, fullscreen unchanged
 //     and in the same composition position (panel added after the video Box). D-05 accepted state: after a
 //     background auto-resume the archive is Paused(BACKGROUND), live plays under «Продолжить» / «Живой».
@@ -125,6 +135,7 @@ private val BadgeWarn = Color(0xFFF9A825)
 private val BadgeError = Color(0xFFC62828)
 private val BadgeNeutral = Color(0xFF616161)
 private val OverlayBg = Color(0x88000000)
+private val RecAccent = Color(0xFFFF5252)
 private val RecordingLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 private const val NOW_TICK_MS = 30_000L
 
@@ -480,6 +491,15 @@ fun LiveViewScreen(
                                 )
                             }
                             TextButton(onClick = viewModel::archiveGoLive) { Text(ArchiveTexts.LIVE, color = fg) }
+                        }
+                        // REC (D-06): one toggle call in both states, no screen-side state; this row's existing
+                        // visibility (controlsVisible || !fullscreen) shows it in portrait and fullscreen alike.
+                        IconButton(onClick = { viewModel.toggleRecording() }) {
+                            if (ui.recActive) {
+                                Icon(Icons.Filled.StopCircle, contentDescription = "Остановить запись", tint = RecAccent)
+                            } else {
+                                Icon(Icons.Filled.FiberManualRecord, contentDescription = "Запись", tint = Color.White)
+                            }
                         }
                         IconButton(onClick = onSnapshot) {
                             Icon(Icons.Filled.PhotoCamera, contentDescription = "Снимок", tint = Color.White)
