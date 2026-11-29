@@ -33,12 +33,12 @@ Milestone v1.1 «Управление камерой и медиа» довод�
   1. Пользователь нажимает запись на live-экране — появляется индикатор REC; после остановки MP4 лежит в Movies/YiCamAlt через MediaStore и сразу открывается в плеере
   2. Запись переживает reset декодера и переключение HD↔SD в середине: одна генерация = один валидный воспроизводимый файл, испорченных MP4 не остаётся
   3. Включённая запись не влияет на live: видео и звук не замирают и не деградируют — tap пассивный (drop-oldest), muxing не блокирует конвейер и потоки P2P-чтения
-**Plans**: 1/5 plans executed
+**Plans**: 2/5 plans executed
 
 Plans:
 **Wave 1**
 - [x] 08-01-PLAN.md — Recording engine: RecordingTap (passive drop-oldest tee) + Mp4Recorder (media-recorder thread, MuxerSink seam) + NalUtils.toAvcc; one-file-per-generation JVM contract (REC-02)
-- [ ] 08-02-PLAN.md — RecordingStore: two-phase MediaStore port (Movies/YiCamAlt, IS_PENDING/finalize/abort) + RecordingSpec (REC-01 storage)
+- [x] 08-02-PLAN.md — RecordingStore: two-phase MediaStore port (Movies/YiCamAlt, IS_PENDING/finalize/abort) + RecordingSpec (REC-01 storage)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 08-03-PLAN.md — RecordingCoordinator (session-scoped lifecycle, D-02..D-05) + LiveViewModel wiring (toggle, UI state, saved event)
@@ -130,7 +130,7 @@ Plans:
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 8. Запись live-стрима в MP4 | v1.1 | 1/5 | In Progress | - |
+| 8. Запись live-стрима в MP4 | v1.1 | 2/5 | In Progress | - |
 | 9. Локальные уведомления о событиях | v1.1 | 0/TBD | Not started | - |
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/TBD | Not started | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 0/TBD | Not started | - |

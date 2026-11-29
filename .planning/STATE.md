@@ -5,16 +5,16 @@ milestone_name: Управление камерой и медиа
 current_phase: 08
 current_phase_name: Запись live-стрима в MP4
 status: executing
-stopped_at: Completed 08-01-PLAN.md
-last_updated: "2026-11-29T09:18:52.107Z"
+stopped_at: Completed 08-02-PLAN.md
+last_updated: "2026-11-29T09:37:11.954Z"
 last_activity: 2026-11-29
 last_activity_desc: Phase 08 execution started
-state_head: 3b4f4bba945e1720f70b128aee7a7259b495b402
+state_head: 3ddb221ae5272088c75edb46e36ce3d7d863534e
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 5
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 08 (Запись live-стрима в MP4) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Ready to execute
 Last activity: 2026-11-29 — Phase 08 execution started
 
@@ -58,6 +58,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 08 P01 | 42 min | 3 tasks | 6 files |
+| Phase 08 P02 | 10min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -78,6 +79,9 @@ Recent decisions affecting current work:
 - [Phase 08]: stop() leaves the recorder reusable (worker persists until release()) — single long-lived worker + worker-confined file state makes concurrent stop/release close at most one file
 - [Phase 08]: RecorderPoster seam confines android.os.HandlerThread to HandlerRecorderPoster; JVM tests inject a JDK-thread poster (android classes only via seams)
 - [Phase 08]: MediaMuxerSink starts the muxer lazily at first write; recorder file-start discipline guarantees no track opens after any write
+- [Phase 08]: RecordingStore: two-phase MediaStore lifecycle - pending Movies/YiCamAlt row + rw descriptor at open, IS_PENDING flip at finalize (no-op on 26-28), delete-row-on-failure at abort; descriptor ownership stays with MuxerSink.close()
+- [Phase 08]: RecordingSpec never puts camera data in file names (YiCamAlt_yyyyMMdd_HHmmss.mp4); needsPreFlight(50MiB) is the D-05 disk guard; store logs are value-free [Media][recstore][BLOCK_REC_*]
+- [Phase 08]: finalize() recomputes usePending per SDK_INT (RecordingTarget carries no usePending flag per plan signature); NotReady stays VM/coordinator-owned, store impl never returns it (SnapshotSaver convention)
 
 ### Pending Todos
 
@@ -102,8 +106,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-29T09:18:52.055Z
-Stopped at: Completed 08-01-PLAN.md
+Last session: 2026-11-29T09:37:11.904Z
+Stopped at: Completed 08-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
