@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-current_phase: 8
+current_phase: 08
 current_phase_name: Запись live-стрима в MP4
 status: executing
-stopped_at: Phase 8 context gathered
-last_updated: "2026-11-28T15:41:40.090Z"
-last_activity: 2026-11-28
-last_activity_desc: "создан roadmap v1.1: 7 фаз, 21/21 требований замаплены (coverage 100%)"
-state_head: d40e2927628dd1c815cb85abffb74475350ffa20
+stopped_at: Completed 08-01-PLAN.md
+last_updated: "2026-11-29T09:18:52.107Z"
+last_activity: 2026-11-29
+last_activity_desc: Phase 08 execution started
+state_head: 3b4f4bba945e1720f70b128aee7a7259b495b402
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 5
-  completed_plans: 0
+  completed_plans: 1
 ---
 
 # Project State
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Milestone v1.1 «Управление камерой и медиа» — Phase 8 «Запись live-стрима в MP4», ready to plan
+**Current focus:** Phase 08 — Запись live-стрима в MP4
 
 ## Current Position
 
-Phase: 8 (Запись live-стрима в MP4) — READY TO EXECUTE
-Plan: — (фаза ещё не запланирована)
+Phase: 08 (Запись live-стрима в MP4) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-11-28 — создан roadmap v1.1: 7 фаз, 21/21 требований замаплены (coverage 100%)
+Last activity: 2026-11-29 — Phase 08 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -53,6 +53,11 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: -
 
 *История v1.0 (62 плана за ~1 месяц, пофазные разметки) — в `.planning/milestones/v1.0-*`. Updated after each plan completion.*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 08 P01 | 42 min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -69,6 +74,10 @@ Recent decisions affecting current work:
 - [Grid]: caps-probe до commitment UX; один coordinator владеет N сессиями; TextureView-плитки; одна активная аудио-плитка; спайк concurrent-сессий на Mi 9 (кики `IOTYPE_WATCH_COUNT`) внутри Phase 10
 - [Notifications]: двухуровневая схема (WorkManager + in-app polling), MIUI-онбординг — v1 scope; никакого foreground-service polling
 - [Процесс]: GRACE продолжается поверх GSD (контракты модулей, `docs/*.xml`); верификация только на физическом Mi 9 по USB (эмулятор недоступен); adb-install на Mi 9 блокируется MIUI — релиз ставится пользователем из Загрузок (решение Phase 06)
+- [Phase 08]: One MuxerSink per file: after split/format-change the coordinator supplies the next file's sink via a follow-up start() call; frames between files are counted dropped
+- [Phase 08]: stop() leaves the recorder reusable (worker persists until release()) — single long-lived worker + worker-confined file state makes concurrent stop/release close at most one file
+- [Phase 08]: RecorderPoster seam confines android.os.HandlerThread to HandlerRecorderPoster; JVM tests inject a JDK-thread poster (android classes only via seams)
+- [Phase 08]: MediaMuxerSink starts the muxer lazily at first write; recorder file-start discipline guarantees no track opens after any write
 
 ### Pending Todos
 
@@ -93,9 +102,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-28T14:07:16.432Z
-Stopped at: Phase 8 context gathered
-Resume file: .planning/phases/08-zapis-live-strima-v-mp4/08-CONTEXT.md
+Last session: 2026-11-29T09:18:52.055Z
+Stopped at: Completed 08-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 

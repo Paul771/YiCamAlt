@@ -6,7 +6,7 @@
     {
       "number": "8",
       "name": "Запись live-стрима в MP4",
-      "status": "pending"
+      "status": "in_progress"
     },
     {
       "number": "9",
@@ -44,5 +44,5 @@
     "label": "Advance to the next step",
     "reason": "Phase 1 of 7 · executing"
   },
-  "updated_at": "2026-11-28T15:41:40.202Z"
+  "updated_at": "2026-11-29T09:18:35.047Z"
 }
