@@ -5,16 +5,16 @@ milestone_name: Управление камерой и медиа
 current_phase: 08
 current_phase_name: Запись live-стрима в MP4
 status: executing
-stopped_at: Completed 08-03-PLAN.md
-last_updated: "2026-11-29T14:13:47.677Z"
+stopped_at: Completed 08-04-PLAN.md
+last_updated: "2026-11-29T14:29:21Z"
 last_activity: 2026-11-29
-last_activity_desc: Phase 08 execution started
-state_head: 20969920a91827dc4a64c53df938015f53b9e167
+last_activity_desc: Phase 08 plan 08-04 (REC UI) completed
+state_head: 62554ce53627b6c9ab6c69dadf02f401e69d1022
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 5
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -29,9 +29,9 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 08 (Запись live-стрима в MP4) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Ready to execute
-Last activity: 2026-11-29 — Phase 08 execution started
+Last activity: 2026-11-29 — plan 08-04 (REC UI) completed
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -60,6 +60,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 08 P01 | 42 min | 3 tasks | 6 files |
 | Phase 08 P02 | 10min | 2 tasks | 2 files |
 | Phase 08 P03 | 16 min | 2 tasks | 4 files |
+| Phase 08 P04 | 9 min | 2 tasks | 1 file |
 
 ## Accumulated Context
 
@@ -87,6 +88,8 @@ Recent decisions affecting current work:
 - [Phase 08]: D-03 auto-stop trigger set = plan-enumerated supervisor states (Waiting/Exhausted/AuthFailed/Kicked/Fatal/Stopped); Connecting/NoNetwork/Idle never stop a recording
 - [Phase 08]: REC-02 split completion detected via RecorderStats deltas with a bounded poll; timeout = no file for this generation -> abort the empty row; FinalizeFailed keeps the row (D-04 never lose the file)
 - [Phase 08]: Coordinator busy-guard is target != null (state stays Recording between files; target-null after a split is the re-arm window); orchestration runs on a coordinator-owned non-cancelled worker scope (supervisor closer precedent)
+- [Phase 08]: D-08 saved chip вместо platform Toast (на API 30+ Toast ненадёжно тапается): one-shot clickable Overlay-чип «Запись сохранена» в badge overlay + auto-hide ~4 с; тап = ACTION_VIEW + setDataAndType(uri, video/mp4) + FLAG_GRANT_READ_URI_PERMISSION; uri никогда не логируется (T-8-08)
+- [Phase 08]: REC кнопка в ряду оверлея между archive-кнопками и snapshot (sound / quality / REC / snapshot / fullscreen, D-06); ориентационных ворот кроме существующей видимости ряда нет; idle FiberManualRecord = белый, active StopCircle = RecAccent (0xFFFF5252)
 
 ### Pending Todos
 
@@ -111,8 +114,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-29T14:13:47.628Z
-Stopped at: Completed 08-03-PLAN.md
+Last session: 2026-11-29T14:29:21Z
+Stopped at: Completed 08-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

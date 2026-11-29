@@ -33,7 +33,7 @@ Milestone v1.1 «Управление камерой и медиа» довод�
   1. Пользователь нажимает запись на live-экране — появляется индикатор REC; после остановки MP4 лежит в Movies/YiCamAlt через MediaStore и сразу открывается в плеере
   2. Запись переживает reset декодера и переключение HD↔SD в середине: одна генерация = один валидный воспроизводимый файл, испорченных MP4 не остаётся
   3. Включённая запись не влияет на live: видео и звук не замирают и не деградируют — tap пассивный (drop-oldest), muxing не блокирует конвейер и потоки P2P-чтения
-**Plans**: 3/5 plans executed
+**Plans**: 4/5 plans executed
 
 Plans:
 **Wave 1**
@@ -44,7 +44,7 @@ Plans:
 - [x] 08-03-PLAN.md — RecordingCoordinator (session-scoped lifecycle, D-02..D-05) + LiveViewModel wiring (toggle, UI state, saved event)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 08-04-PLAN.md — REC UI: кнопка в ряду оверлея, красная точка + счётчик, тост с открытием в плеере (D-06/D-07/D-08)
+- [x] 08-04-PLAN.md — REC UI: кнопка в ряду оверлея, красная точка + счётчик, тост с открытием в плеере (D-06/D-07/D-08)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 08-05-PLAN.md — GRACE-доки (threading addendum, граф, верификация, PROJECT_STATUS) + Mi 9: Annex-B/AVCC probe и device-дриллы REC-01/REC-02
