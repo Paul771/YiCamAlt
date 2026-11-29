@@ -1,12 +1,15 @@
 // FILE: LiveViewModelTest.kt
-// VERSION: 0.3.0
+// VERSION: 0.4.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Executable contract of the live view model: badge table (D-04), auto-connect, retry / connect, sound
 //     (D-05, D-07), HD/SD (D-06, D-07), snapshot messages, lifecycle stop / resume (D-10), debug line, video size;
-//     Phase 4 archive state and actions (SD-01..SD-05, D-01..D-07); event -> SD jump openAt (EVT-04).
+//     Phase 4 archive state and actions (SD-01..SD-05, D-01..D-07); event -> SD jump openAt (EVT-04);
+//     Phase 8 recording behaviors (REC-01/REC-02; D-02..D-05).
 //   SCOPE: JVM only, virtual time; real LiveSessionSupervisor + DefaultMediaSession over LiveFakes (FakeLinkFactory,
-//     FakeNetworkMonitor, FakeCredentialsSource), fake LiveEnvironment outputs and a fake SnapshotStore.
-//   DEPENDS: M-UI-LIVEVIEW (LiveViewModel, badgeFor), M-LIVE-SESSION, LiveFakes, TraceRecorder, RedactionScanner
+//     FakeNetworkMonitor, FakeCredentialsSource), fake LiveEnvironment outputs, a fake SnapshotStore and phase-8
+//     recording fakes (FakeRecordingStore, FakeMp4Recorder asMp4).
+//   DEPENDS: M-UI-LIVEVIEW (LiveViewModel, badgeFor), M-LIVE-SESSION, M-LIVE-RECORD, LiveFakes, TraceRecorder,
+//     RedactionScanner
 //   LINKS: V-M-UI-LIVEVIEW, M-UI-LIVEVIEW
 //   ROLE: TEST
 //   MAP_MODE: LOCALS
@@ -20,10 +23,13 @@ import com.yicamalt.archive.SdFixtures.utc
 import com.yicamalt.archive.SdTime
 import com.yicamalt.camera.TransportType
 import com.yicamalt.live.ErrorClass
+import com.yicamalt.live.FAKE_REC_URI
 import com.yicamalt.live.FakeCameraLink
 import com.yicamalt.live.FakeCredentialsSource
 import com.yicamalt.live.FakeLinkFactory
+import com.yicamalt.live.FakeMp4Recorder
 import com.yicamalt.live.FakeNetworkMonitor
+import com.yicamalt.live.FakeRecordingStore
 import com.yicamalt.live.LIVE_DEVICE_ID
 import com.yicamalt.live.LIVE_SECRETS
 import com.yicamalt.live.SupervisorState
@@ -33,6 +39,10 @@ import com.yicamalt.live.liveCreds
 import com.yicamalt.live.pUnit
 import com.yicamalt.media.AudioOutStatus
 import com.yicamalt.media.DecoderStatus
+import com.yicamalt.media.Mp4Recorder
+import com.yicamalt.media.RecordingAudioTap
+import com.yicamalt.media.RecordingSpec
+import com.yicamalt.media.RecordingVideoTap
 import com.yicamalt.media.SnapshotResult
 import com.yicamalt.media.SnapshotStore
 import com.yicamalt.media.VideoSize
@@ -82,15 +92,21 @@ import java.time.ZoneOffset
 //   FakeVideoOutput - LiveVideoOutput with MutableStateFlows for status / size, reset events, frame + release counts.
 //   FakeAudioOutput - LiveAudioOutput counting frames and releases.
 //   FakeLiveEnvironment - test dispatcher as io, scheduler clock, wall clock 2026-10-30T09:00Z + virtual time,
-//     zone Europe/Moscow, records created outputs.
+//     zone Europe/Moscow, records created outputs; Phase 8: fake recorder / taps / freeBytes recordings.
 //   FakeSnapshotStore - scripted SnapshotResult, call counter.
 //   LiveViewModelTest - badge table + one test per view-model behaviour bullet of plan 03-10 Task 2 and plan 04-06
 //     Task 3 (archiveVm: link scripted to answer 816 / 9031; beforeLive hook runs between open and Streaming);
-//     openAt forwarding and the hidden-archive Toast (plan 05-05).
+//     openAt forwarding and the hidden-archive Toast (plan 05-05); plan 08-03 recording suite in
+//     START_BLOCK_RECORDING_TESTS (no-rendering guard, start with the per-file D-02 decision, user stop save,
+//     closeScreen auto-stop, session-death auto-stop, D-05 pre-flight refusal, reset split + re-arm, audio
+//     re-evaluation, value-free log scan).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.1 - GSD plan 07-04: update day actions test to verify future days are ignored and past days selectable.
+//   LAST_CHANGE: v0.4.0 - GSD plan 08-03 Task 2: recording suite added (START_BLOCK_RECORDING_TESTS): the VM
+//     constructor gained the RecordingStore (fake supplied by newVm), FakeLiveEnvironment overrides the recording
+//     factories and freeBytes, and every test scans logs for the fake recording uri (FAKE_REC_URI, redaction).
+//   PREVIOUS: v0.3.1 - GSD plan 07-04: update day actions test to verify future days are ignored and past days selectable.
 //   PREVIOUS: v0.3.0 - GSD plan 05-05: openAt queued right after open fires once after the archive load; hidden
 //     archive -> Toast «Архив SD на этой камере недоступен».
 //   PREVIOUS: v0.2.1 - GSD plan 04-11: the archive state starts IDLE (no spinner before a fetch).
@@ -138,12 +154,22 @@ private class FakeLiveEnvironment(
 ) : LiveEnvironment() {
     val videos = mutableListOf<FakeVideoOutput>()
     val audios = mutableListOf<FakeAudioOutput>()
+    val videoTaps = mutableListOf<RecordingVideoTap>()
+    val audioTaps = mutableListOf<RecordingAudioTap>()
+    var rec: FakeMp4Recorder? = null
+    var freeBytesValue: Long = 1L * 1024 * 1024 * 1024 // 1 GiB: the D-05 pre-flight passes by default.
     override val io: CoroutineDispatcher get() = dispatcher
     override fun now(): Long = scheduler.currentTime
     override fun wallNow(): Long = Instant.parse("2026-10-30T09:00:00Z").toEpochMilli() + scheduler.currentTime
     override fun zone(): ZoneId = ZoneId.of("Europe/Moscow")
     override fun video(): LiveVideoOutput = FakeVideoOutput().also { videos += it }
     override fun audio(): LiveAudioOutput = FakeAudioOutput().also { audios += it }
+
+    // Phase 8 recording factories: the fake recorder is a MockK-backed Mp4Recorder (no real worker in tests).
+    override fun recorder(): Mp4Recorder = FakeMp4Recorder().also { rec = it }.asMp4()
+    override fun videoTap(recorder: Mp4Recorder): RecordingVideoTap = RecordingVideoTap(null, recorder).also { videoTaps += it }
+    override fun audioTap(recorder: Mp4Recorder): RecordingAudioTap = RecordingAudioTap(null, recorder).also { audioTaps += it }
+    override fun freeBytes(): Long = freeBytesValue
 }
 
 private class FakeSnapshotStore : SnapshotStore {
@@ -170,6 +196,7 @@ class LiveViewModelTest {
     private val net = FakeNetworkMonitor()
     private val creds = FakeCredentialsSource()
     private val store = FakeSnapshotStore()
+    private var recordingStore: FakeRecordingStore? = null
     private val seenUi = mutableListOf<String>()
     private lateinit var links: FakeLinkFactory
     private lateinit var env: FakeLiveEnvironment
@@ -187,16 +214,17 @@ class LiveViewModelTest {
     fun tearDown() {
         vm?.closeScreen()
         val buffer = recorder.bufferText() + "\n" + seenUi.joinToString("\n")
-        scanner.assertClean(buffer, extraLiterals = RedactionFixtures.ALL_SECRETS + LIVE_SECRETS)
+        scanner.assertClean(buffer, extraLiterals = RedactionFixtures.ALL_SECRETS + LIVE_SECRETS + FAKE_REC_URI)
         recorder.unplant()
         recorder.reset()
         Dispatchers.resetMain()
     }
 
-    private fun TestScope.newVm(): LiveViewModel {
+    private fun TestScope.newVm(recording: FakeRecordingStore = FakeRecordingStore()): LiveViewModel {
         links = FakeLinkFactory { testScheduler.currentTime }
         env = FakeLiveEnvironment(dispatcher, testScheduler)
-        return LiveViewModel(creds, links, net, store, env).also { vm = it }
+        recordingStore = recording
+        return LiveViewModel(creds, links, net, store, recording, env).also { vm = it }
     }
 
     // runTest that closes the view model inside the test body: the per-open ticker and the supervisor loops share
@@ -820,4 +848,162 @@ class LiveViewModelTest {
         assertEquals(listOf<LiveEvent>(LiveEvent.Toast("Архив SD на этой камере недоступен")), events)
     }
     // END_BLOCK_ARCHIVE_TESTS
+
+    // START_BLOCK_RECORDING_TESTS
+    // Phase 8 recording behaviors (REC-01 app layer; D-02..D-05, REC-02 signals) over RecordingCoordinator
+    // with FakeRecordingStore + FakeMp4Recorder (asMp4) + the passive session taps from env factories.
+    private val fakeRec: FakeMp4Recorder get() = env.rec!!
+    private val recStore: FakeRecordingStore get() = recordingStore!!
+
+    private fun TestScope.collectEvents(v: LiveViewModel): MutableList<LiveEvent> {
+        val events = mutableListOf<LiveEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { v.events.collect { events += it } }
+        return events
+    }
+
+    // Opens the screen, brings the link to Streaming and sets the decoder to Rendering (the saveSnapshot guard state).
+    private fun TestScope.recordingVm(): LiveViewModel {
+        val v = liveVm()
+        env.videos[0].status.value = RENDERING
+        runCurrent()
+        return v
+    }
+
+    @Test
+    fun `toggleRecording without rendering shows not ready and never opens storage`() = vmTest {
+        val v = liveVm()
+        val events = collectEvents(v)
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(LiveEvent.Toast(LiveViewTexts.REC_NOT_READY), events.last())
+        assertEquals(0, recStore.openCalls)
+        assertFalse(v.snap().recActive)
+    }
+
+    @Test
+    fun `toggleRecording starts recording with the per file audio decision`() = vmTest {
+        val v = recordingVm()
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(1, recStore.openCalls)
+        // D-02: no AAC frame was seen - this file records video-only and started instantly (no waiting).
+        assertEquals(false, fakeRec.startCalls.single().second)
+        assertTrue(v.snap().recActive)
+        assertEquals(0, v.snap().recSeconds)
+        recorder.assertMarkerAppeared("BLOCK_REC_START")
+    }
+
+    @Test
+    fun `toggleRecording stops and saves with the saved event`() = vmTest {
+        val v = recordingVm()
+        val events = collectEvents(v)
+        v.toggleRecording()
+        runCurrent()
+        assertTrue(v.snap().recActive)
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(1, recStore.finalizeCalls)
+        assertEquals(1, fakeRec.stopCalls)
+        assertFalse(fakeRec.active)
+        assertTrue(events.any { it is LiveEvent.RecordingSaved && it.text == LiveViewTexts.REC_SAVED })
+        assertFalse(v.snap().recActive)
+        recorder.assertMarkerAppeared("BLOCK_REC_SAVED")
+        recorder.assertMarkerAppeared("BLOCK_REC_STOP")
+    }
+
+    @Test
+    fun `closeScreen auto stops and finalizes the recording`() = vmTest {
+        val v = recordingVm()
+        val events = collectEvents(v)
+        v.toggleRecording()
+        runCurrent()
+        assertTrue(v.snap().recActive)
+        v.closeScreen()
+        runCurrent()
+        // D-03/D-04: the screen-left teardown finalizes WITHOUT a user stop and still delivers the saved event.
+        assertEquals(1, recStore.finalizeCalls)
+        recorder.assertMarkerAppeared("BLOCK_REC_AUTO_STOP")
+        recorder.assertMarkerAbsent("BLOCK_REC_STOP")
+        assertTrue(events.any { it is LiveEvent.RecordingSaved && it.text == LiveViewTexts.REC_SAVED })
+        vm = null
+    }
+
+    @Test
+    fun `session death after retries auto stops and saves`() = vmTest {
+        val v = recordingVm()
+        val events = collectEvents(v)
+        v.toggleRecording()
+        runCurrent()
+        assertTrue(v.snap().recActive)
+        link.flow.value = LinkState.Failed(LinkError(LinkErrorKind.OFFLINE, -3))
+        advance(40_000)
+        assertEquals(1, recStore.finalizeCalls)
+        recorder.assertMarkerAppeared("BLOCK_REC_AUTO_STOP")
+        recorder.assertMarkerAbsent("BLOCK_REC_STOP")
+        assertTrue(events.any { it is LiveEvent.RecordingSaved && it.text == LiveViewTexts.REC_SAVED })
+        assertFalse(v.snap().recActive)
+    }
+
+    @Test
+    fun `disk pre-flight failure refuses start with the storage toast`() = vmTest {
+        val v = recordingVm()
+        val events = collectEvents(v)
+        env.freeBytesValue = RecordingSpec.MIN_FREE_BYTES - 1
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(LiveEvent.Toast(LiveViewTexts.REC_STORAGE), events.last())
+        assertEquals(0, recStore.openCalls)
+        assertFalse(v.snap().recActive)
+        recorder.assertMarkerAppeared("BLOCK_REC_FAIL")
+    }
+
+    @Test
+    fun `decoder reset splits the file and re arms the next one`() = vmTest {
+        val v = recordingVm()
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(1, recStore.openCalls)
+        env.videos[0].resetEvents.tryEmit(Unit)
+        advance(3_000)
+        val split = fakeRec.splitCalls.single()
+        assertEquals("decoder-reset", split.first)
+        // D-02 per-file re-evaluation: no AAC seen before the split - the next file is also video-only here.
+        assertEquals(false, split.second)
+        // REC-02: the next generation's file re-arms with a fresh store target and stays active.
+        assertEquals(2, recStore.openCalls)
+        assertTrue(v.snap().recActive)
+        recorder.assertMarkerAppeared("BLOCK_REC_SPLIT")
+    }
+
+    @Test
+    fun `recording carries audio only after an aac frame was seen`() = vmTest {
+        val v = recordingVm()
+        v.toggleRecording()
+        runCurrent()
+        // The first file: no AAC frames delivered (muted live view) -> video-only.
+        assertEquals(false, fakeRec.startCalls.single().second)
+        v.toggleMute()
+        runCurrent()
+        link.audioSinkSet!!.onAudioUnit(aacUnit())
+        // A decoder reset closes file 1; the re-armed file re-evaluates the audio decision (D-02 per file, D-01).
+        env.videos[0].resetEvents.tryEmit(Unit)
+        advance(3_000)
+        assertTrue(fakeRec.splitCalls.isNotEmpty())
+        assertEquals(true, fakeRec.startCalls.last().second)
+        recorder.assertMarkerAppeared("BLOCK_REC_SPLIT")
+    }
+
+    @Test
+    fun `recording logs never carry the saved uri`() = vmTest {
+        val v = recordingVm()
+        v.toggleRecording()
+        runCurrent()
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(1, recStore.finalizeCalls)
+        recorder.assertMarkerAppeared("BLOCK_REC_SAVED")
+        // T-8-06: the saved uri exists only in the UI event; no trace line ever carries it.
+        scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(FAKE_REC_URI))
+    }
+    // END_BLOCK_RECORDING_TESTS
 }

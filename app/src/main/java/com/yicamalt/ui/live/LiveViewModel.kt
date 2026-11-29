@@ -1,11 +1,13 @@
 // FILE: LiveViewModel.kt
-// VERSION: 0.4.0
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Screen state of the live view over LiveSessionSupervisor (M-UI-LIVEVIEW view model).
 //   SCOPE: badge mapping (D-04), auto-connect on open, sound (D-05, D-07), HD/SD (D-06, D-07), snapshot, debug line,
 //     lifecycle stop / resume (D-10), decoder / audio outputs behind injectable ports; Phase 4 archive state and
-//     actions over ArchiveCoordinator (SD-01..SD-05, D-01..D-07).
-//   DEPENDS: M-LIVE-SESSION, M-SD-ARCHIVE (via ArchiveCoordinator), M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-SNAPSHOT, M-P2P-CREDS, M-STREAM-CORE
+//     actions over ArchiveCoordinator (SD-01..SD-05, D-01..D-07); Phase 8 recording over RecordingCoordinator
+//     (REC-01/REC-02: toggle, REC_* texts, RecordingSaved event, D-02..D-05 wiring).
+//   DEPENDS: M-LIVE-SESSION, M-SD-ARCHIVE (via ArchiveCoordinator), M-LIVE-RECORD, M-MEDIA-RECORD (RecordingStore /
+//     Mp4Recorder / taps), M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-SNAPSHOT, M-P2P-CREDS, M-STREAM-CORE
 //   LINKS: M-UI-LIVEVIEW, V-M-UI-LIVEVIEW
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
@@ -13,6 +15,9 @@
 package com.yicamalt.ui.live
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Environment
+import android.os.StatFs
 import android.os.SystemClock
 import android.view.Surface
 import androidx.lifecycle.ViewModel
@@ -26,10 +31,17 @@ import com.yicamalt.live.MediaSessionFactory
 import com.yicamalt.live.NetworkMonitor
 import com.yicamalt.live.Quality
 import com.yicamalt.live.QualityState
+import com.yicamalt.live.RecordingCoordinator
+import com.yicamalt.live.RecordingErrorKind
+import com.yicamalt.live.RecordingState
 import com.yicamalt.live.SupervisorState
 import com.yicamalt.media.AacDecoder
 import com.yicamalt.media.AudioOutStatus
 import com.yicamalt.media.DecoderStatus
+import com.yicamalt.media.Mp4Recorder
+import com.yicamalt.media.RecordingAudioTap
+import com.yicamalt.media.RecordingStore
+import com.yicamalt.media.RecordingVideoTap
 import com.yicamalt.media.SnapshotResult
 import com.yicamalt.media.SnapshotStore
 import com.yicamalt.media.VideoDecoder
@@ -71,19 +83,32 @@ import javax.inject.Inject
 //   LiveVideoOutput - video decoder port (status, videoSize, resetEvents, surface attach / detach, release).
 //   LiveAudioOutput - AAC output port (status, release).
 //   LiveEnvironment - injectable io dispatcher, clock, wall clock, display zone (the only systemDefault read) and
-//     output factories.
+//     output factories; Phase 8: recorder()/videoTap()/audioTap() recording factories and freeBytes() - the D-05
+//     probe, fail-closed (0) when StatFs fails (fakes override all of them).
 //   BadgeTone / LiveBadge / badgeFor - SupervisorState -> badge (D-04).
-//   LiveViewUi - value-free screen snapshot.
-//   LiveEvent - one-shot messages (Toast).
-//   LiveViewTexts - Russian badge and snapshot texts.
+//   LiveViewUi - value-free screen snapshot; Phase 8 adds recActive / recSeconds (REC dot + counter, D-07).
+//   LiveEvent - one-shot messages (Toast) and the D-08 RecordingSaved(text, uri) open intent (uri is UI-only and
+//     never logged, T-8-06).
+//   LiveViewTexts - Russian badge, snapshot and recording (REC_*) texts.
 //   LiveViewModel - open / closeScreen / onStop / onStart / connect / retry / toggleMute / toggleQuality /
-//     toggleDebug / attachSurface / detachSurface / saveSnapshot; archive StateFlow + archiveSeek /
-//     archiveTogglePause / archiveGoLive / archiveRetry / archiveOpenDays / archiveCloseDays / archiveSelectDay;
-//     openAt (event -> SD jump, EVT-04).
+//     toggleRecording (D-01..D-05 wiring) / toggleDebug / attachSurface / detachSurface / saveSnapshot; archive
+//     StateFlow + archiveSeek / archiveTogglePause / archiveGoLive / archiveRetry / archiveOpenDays /
+//     archiveCloseDays / archiveSelectDay; openAt (event -> SD jump, EVT-04).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 05-05: openAt(targetMs) forwards the event -> SD jump to ArchiveCoordinator.openAt
+//   LAST_CHANGE: v0.5.0 - GSD plan 08-03 Task 2: recording wired end-to-end at the ViewModel layer (REC-01/REC-02).
+//     A RecordingStore is constructor-injected like SnapshotStore; per open(): recorder + passive taps from
+//     LiveEnvironment decorate the session sinks (DefaultMediaSession call site: video tap inner = the decoder
+//     output, audio tap inner = the AudioSwitch; the pipeline/session are untouched), one RecordingCoordinator in
+//     the per-open scope beside ArchiveCoordinator, bound to v.resetEvents (REC-02 split) and sup.state (D-03
+//     auto-stop). toggleRecording guards on the same rendering condition as saveSnapshot (REC_NOT_READY)
+//     and maps state failures to REC_STORAGE (DISK) / REC_FAILED toasts; finalize success -> RecordingSaved with
+//     the ui-only uri, never logged. closeScreen closes the coordinator before sup.stop (D-03 screen-left);
+//     onStop leaves the coordinator untouched (D-03: backgrounding does not stop a recording - the session stop
+//     flows through the supervisor state machine). recActive / recSeconds ride the coordinator state and the
+//     existing 1 s TICK refresh loop.
+//   PREVIOUS: v0.4.0 - GSD plan 05-05: openAt(targetMs) forwards the event -> SD jump to ArchiveCoordinator.openAt
 //     (action open-at); a hidden archive answers with Toast «Архив SD на этой камере недоступен»; no-op without a
 //     coordinator. The event time is never logged.
 //   PREVIOUS: v0.3.0 - GSD plan 04-06: archive state + actions (D-01..D-07). One ArchiveCoordinator per open,
@@ -138,6 +163,15 @@ open class LiveEnvironment @Inject constructor() {
     open fun audio(): LiveAudioOutput = AacDecoderOutput(AacDecoder())
     open fun wallNow(): Long = System.currentTimeMillis()
     open fun zone(): ZoneId = ZoneId.systemDefault()
+
+    // Recording factories (REC-01/REC-02): fakes override all of them. freeBytes is the D-05 probe read at call
+    // time from the recordings volume; a StatFs failure reports 0 so the disk pre-flight refuses (fail-closed).
+    open fun recorder(): Mp4Recorder = Mp4Recorder()
+    open fun videoTap(recorder: Mp4Recorder): RecordingVideoTap = RecordingVideoTap(null, recorder)
+    open fun audioTap(recorder: Mp4Recorder): RecordingAudioTap = RecordingAudioTap(null, recorder)
+    open fun freeBytes(): Long =
+        runCatching { StatFs(Environment.getExternalStorageDirectory().absolutePath).availableBytes }
+            .getOrDefault(0L)
 }
 
 enum class BadgeTone { NEUTRAL, GOOD, WARN, ERROR }
@@ -161,10 +195,17 @@ data class LiveViewUi(
     val videoWidth: Int?,
     val videoHeight: Int?,
     val videoRendering: Boolean,
+    // REC indicator (D-07): active flag + duration seconds derived from the coordinator's startedAtMs on the
+    // existing 1 s TICK refresh loop - no new timers.
+    val recActive: Boolean,
+    val recSeconds: Int,
 )
 
 sealed interface LiveEvent {
     data class Toast(val text: String) : LiveEvent
+
+    // D-08: saved recording toast + open intent. The uri is UI-intent-only (plan 08-04) and NEVER logged (T-8-06).
+    data class RecordingSaved(val text: String, val uri: Uri) : LiveEvent
 }
 
 object LiveViewTexts {
@@ -180,6 +221,10 @@ object LiveViewTexts {
     const val SNAPSHOT_NOT_READY = "Нет кадра для снимка"
     const val SNAPSHOT_DENIED = "Нет разрешения на запись в галерею"
     const val SNAPSHOT_FAILED = "Не удалось сохранить снимок"
+    const val REC_SAVED = "Запись сохранена"
+    const val REC_NOT_READY = "Нет видео для записи"
+    const val REC_FAILED = "Не удалось записать"
+    const val REC_STORAGE = "Недостаточно места для записи"
     fun retry(n: Int) = "Повтор ($n/5)"
 }
 
@@ -236,6 +281,7 @@ class LiveViewModel @Inject constructor(
     private val factory: CameraLinkFactory,
     private val network: NetworkMonitor,
     private val snapshots: SnapshotStore,
+    private val recordings: RecordingStore,
     private val env: LiveEnvironment,
 ) : ViewModel() {
 
@@ -244,6 +290,8 @@ class LiveViewModel @Inject constructor(
     private val _archive = MutableStateFlow(initialArchive())
     val archive: StateFlow<ArchiveUi> = _archive.asStateFlow()
     private var coordinator: ArchiveCoordinator? = null
+    // One recording coordinator per open, in the per-open scope, beside the archive one (D-03 session-scope rule).
+    private var recCoordinator: RecordingCoordinator? = null
     private val _events = MutableSharedFlow<LiveEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<LiveEvent> = _events.asSharedFlow()
 
@@ -290,10 +338,17 @@ class LiveViewModel @Inject constructor(
         val v = env.video()
         video = v
         surface?.let { v.attachSurface(it) }
+        // REC taps (REC-01/REC-02): passive tees decorate the session sinks - a tap forwards first (the decode /
+        // playback path is unchanged) and feeds the recorder only while it is active (08-01 tap contract).
+        val rec = env.recorder()
+        val vTap = env.videoTap(rec)
+        vTap.inner = v
+        val aTap = env.audioTap(rec)
+        aTap.inner = audioSwitch
         val scope = CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job))
         openScope = scope
         val sessions = MediaSessionFactory { creds ->
-            DefaultMediaSession(creds, v, audioSwitch, muted = this.muted).also { current = it }
+            DefaultMediaSession(creds, vTap, aTap, muted = this.muted).also { current = it }
         }
         val sup = LiveSessionSupervisor(deviceId, credentials, factory, sessions, network, scope, env.io, env::now)
         supervisor = sup
@@ -307,6 +362,22 @@ class LiveViewModel @Inject constructor(
         )
         coordinator = coord
         _archive.value = coord.ui.value
+        val recCoord = RecordingCoordinator(
+            recordings,
+            rec,
+            vTap,
+            aTap,
+            scope,
+            env.io,
+            env::freeBytes,
+            env::now,
+            onSaved = { uri ->
+                // D-08: saved-recording toast + open intent. Only the uri travels; it is never logged (T-8-06).
+                _events.tryEmit(LiveEvent.RecordingSaved(LiveViewTexts.REC_SAVED, uri))
+            },
+        )
+        recCoord.bindSignals(v.resetEvents, sup.state)
+        recCoordinator = recCoord
         Timber.d("[LiveView][vm][BLOCK_OPEN_LIVE] transport=%s hasCreds=%b", c?.transport?.name ?: "-", c != null)
         scope.launch { sup.state.collect { onSupervisorState(it) } }
         scope.launch { sup.qualityState.collect { refresh() } }
@@ -314,6 +385,7 @@ class LiveViewModel @Inject constructor(
         scope.launch { v.status.collect { refresh() } }
         scope.launch { v.videoSize.collect { refresh() } }
         scope.launch { v.resetEvents.collect { current?.resetPipeline() } }
+        scope.launch { recCoord.state.collect { onRecordingState(it) } }
         scope.launch {
             while (true) {
                 delay(TICK_MS)
@@ -342,6 +414,17 @@ class LiveViewModel @Inject constructor(
         refresh()
     }
 
+    // Maps a coordinator state transition onto UI: failure kinds become REC_* toasts (D-05 DISK probe -> REC_STORAGE),
+    // every transition refreshes recActive / recSeconds. The saved event comes from the coordinator's onSaved.
+    private fun onRecordingState(s: RecordingState) {
+        if (s is RecordingState.Failed) {
+            val text = if (s.kind == RecordingErrorKind.DISK) LiveViewTexts.REC_STORAGE else LiveViewTexts.REC_FAILED
+            Timber.d("[LiveView][vm][BLOCK_REC_START] result=failed kind=%s", s.kind.name)
+            _events.tryEmit(LiveEvent.Toast(text))
+        }
+        refresh()
+    }
+
     // START_CONTRACT: closeScreen
     //   PURPOSE: The user left the screen: stop the session, free the decoders; idempotent.
     //   INPUTS: none
@@ -355,6 +438,10 @@ class LiveViewModel @Inject constructor(
         val sup = supervisor ?: return
         Timber.d("[LiveView][vm][BLOCK_LIFECYCLE] event=screen-left")
         supervisor = null
+        // D-03 screen-left: the coordinator auto-stops + finalizes; its teardown survives the scope cancellation
+        // below (close() is ordered before sup.stop per the plan's BLOCK_LIFECYCLE shape).
+        recCoordinator?.close()
+        recCoordinator = null
         coordinator?.close()
         coordinator = null
         sup.stop(REASON_SCREEN_LEFT)
@@ -461,6 +548,38 @@ class LiveViewModel @Inject constructor(
         sup.setQuality(target)
         refresh()
         // END_BLOCK_QUALITY_SWITCH
+    }
+
+    // START_CONTRACT: toggleRecording
+    //   PURPOSE: REC button (D-01/D-05 over the plan's app-layer wiring): start when idle, user stop while
+    //     recording. Auto-stops come from the coordinator (D-03/D-04), never from here.
+    //   INPUTS: none
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: RecordingCoordinator.start / stop(userRequested = true); LiveEvent.Toast(REC_NOT_READY)
+    //     when the video is not rendering (same guard as saveSnapshot); BLOCK_REC_START / BLOCK_REC_STOP logs;
+    //     no-op before open / after closeScreen.
+    //   LINKS: M-LIVE-RECORD, V-M-UI-LIVEVIEW
+    // END_CONTRACT: toggleRecording
+    fun toggleRecording() {
+        // START_BLOCK_REC_TOGGLE
+        val rec = recCoordinator ?: return
+        when (rec.state.value) {
+            is RecordingState.Recording, is RecordingState.Saving -> {
+                Timber.d("[LiveView][vm][BLOCK_REC_STOP] event=user-stop")
+                rec.stop(userRequested = true)
+            }
+            else -> {
+                val rendering = video?.status?.value is DecoderStatus.Rendering
+                if (!rendering) {
+                    Timber.d("[LiveView][vm][BLOCK_REC_START] result=not-ready")
+                    _events.tryEmit(LiveEvent.Toast(LiveViewTexts.REC_NOT_READY))
+                    return
+                }
+                Timber.d("[LiveView][vm][BLOCK_REC_START] event=user-start")
+                rec.start()
+            }
+        }
+        // END_BLOCK_REC_TOGGLE
     }
 
     // START_CONTRACT: archiveSeek
@@ -578,6 +697,14 @@ class LiveViewModel @Inject constructor(
             is DecoderStatus.NoDecoder, is DecoderStatus.Unsupported, is DecoderStatus.Failed -> decoder.userText()
             else -> null
         }
+        val recState = recCoordinator?.state?.value
+        val recSeconds = recState?.let { s ->
+            if (s is RecordingState.Recording) {
+                ((env.now() - s.startedAtMs).coerceAtLeast(0L) / 1_000L).toInt()
+            } else {
+                0
+            }
+        } ?: 0
         _ui.value = LiveViewUi(
             title = title,
             badge = badge,
@@ -596,6 +723,8 @@ class LiveViewModel @Inject constructor(
             videoWidth = size?.width,
             videoHeight = size?.height,
             videoRendering = decoder is DecoderStatus.Rendering,
+            recActive = recState is RecordingState.Recording,
+            recSeconds = recSeconds,
         )
     }
 
@@ -679,6 +808,8 @@ class LiveViewModel @Inject constructor(
         videoWidth = null,
         videoHeight = null,
         videoRendering = false,
+        recActive = false,
+        recSeconds = 0,
     )
 
     companion object {

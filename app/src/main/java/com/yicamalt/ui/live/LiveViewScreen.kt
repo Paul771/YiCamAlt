@@ -184,6 +184,8 @@ fun LiveViewScreen(
         viewModel.events.collect { e ->
             when (e) {
                 is LiveEvent.Toast -> Toast.makeText(context, e.text, Toast.LENGTH_SHORT).show()
+                // D-08 saved toast + open intent are wired by plan 08-04 (saved-recording chip); nothing to show yet.
+                is LiveEvent.RecordingSaved -> Unit
             }
         }
     }

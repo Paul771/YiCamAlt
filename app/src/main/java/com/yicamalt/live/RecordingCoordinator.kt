@@ -260,10 +260,9 @@ class RecordingCoordinator(
     // START_BLOCK_REC_START
     private suspend fun beginFile(fromUser: Boolean) {
         gate.withLock {
-            when (_state.value) {
-                is RecordingState.Recording, is RecordingState.Saving -> return@withLock
-                else -> Unit
-            }
+            // Busy = an open store target (or a teardown in progress). Recording state alone is NOT busy: it is
+            // session-level and stays Recording between files, which is exactly when the REC-02 re-arm must open.
+            if (target != null || _state.value is RecordingState.Saving) return@withLock
             val audioEnabled = audioDecision()   // D-02: decided per file, never waited for
             val free = withContext(io) { freeBytes() }
             if (RecordingSpec.needsPreFlight(free)) {
