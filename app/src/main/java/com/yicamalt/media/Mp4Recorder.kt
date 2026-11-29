@@ -101,6 +101,99 @@ sealed interface MuxerCloseResult {
     data class StopFailed(val errorClass: String) : MuxerCloseResult
 }
 
+// START_CONTRACT: MediaMuxerSink
+//   PURPOSE: Production MuxerSink: write the recording into one MP4 file via MediaMuxer on the caller-supplied
+//     ParcelFileDescriptor. Compiled and JVM-compiled here; runtime behavior is device-verified in plan 08-05
+//     (JVM tests substitute a fake MuxerSink - "android classes only via seams").
+//   INPUTS: { descriptor: ParcelFileDescriptor - write-side file descriptor of the target file; ownership passes
+//     to the sink (closed after muxer release) }
+//   OUTPUTS: { MediaMuxerSink }
+//   SIDE_EFFECTS: MediaMuxer created lazily at the first track open; muxer start deferred to the first write
+//     (the recorder opens all tracks before any write per its file-start discipline, so no track is added after
+//     start); runCatching stop (a stop crash on a partial file is expected, Pitfall 2); close() never throws and
+//     is idempotent (a second close returns Stopped). csd-0/csd-1 keys come from the normalized Annex-B csd list.
+//   THREADS: all methods must be called from ONE thread (the recorder's media-recorder worker owns it).
+//   LINKS: M-MEDIA-RECORD, V-M-MEDIA-RECORD
+// END_CONTRACT: MediaMuxerSink
+class MediaMuxerSink(private val descriptor: ParcelFileDescriptor) : MuxerSink {
+
+    private var muxer: MediaMuxer? = null
+    private var started = false
+    private var trackCount = 0
+    private val lastPts = HashMap<Int, Long>()
+
+    // START_BLOCK_MUXER_OPEN_TRACK
+    override fun openVideoTrack(mime: String, csd: List<ByteArray>, width: Int, height: Int): Int {
+        val format = MediaFormat.createVideoFormat(mime, width, height)
+        csd.take(2).forEachIndexed { i, bytes -> format.setByteBuffer("csd-$i", ByteBuffer.wrap(bytes)) }
+        return openTrack(format)
+    }
+
+    override fun openAudioTrack(mime: String, csd0: ByteArray, sampleRate: Int, channels: Int): Int {
+        val format = MediaFormat.createAudioFormat(mime, sampleRate, channels)
+        format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
+        return openTrack(format)
+    }
+
+    private fun openTrack(format: MediaFormat): Int {
+        val m = muxer ?: MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            .also { muxer = it }
+        val index = m.addTrack(format)
+        trackCount += 1
+        return index
+    }
+    // END_BLOCK_MUXER_OPEN_TRACK
+
+    // START_BLOCK_MUXER_WRITE
+    override fun writeVideo(track: Int, sample: ByteArray, ptsUs: Long, keyFrame: Boolean) {
+        write(track, sample, ptsUs, if (keyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+    }
+
+    override fun writeAudio(track: Int, sample: ByteArray, ptsUs: Long) {
+        write(track, sample, ptsUs, 0)
+    }
+
+    private fun write(track: Int, sample: ByteArray, ptsUs: Long, flags: Int) {
+        val m = muxer ?: return
+        if (!started) {
+            m.start()
+            started = true
+        }
+        // Per-track monotonic guard (Pitfall 2: MPEG4Writer rejects out-of-order presentation times).
+        val last = lastPts[track]
+        val pts = if (last != null && ptsUs <= last) last + 1 else ptsUs
+        lastPts[track] = pts
+        val info = MediaCodec.BufferInfo()
+        info.set(0, sample.size, pts, flags)
+        m.writeSampleData(track, ByteBuffer.wrap(sample), info)
+    }
+    // END_BLOCK_MUXER_WRITE
+
+    // START_BLOCK_MUXER_CLOSE
+    override fun close(why: String): MuxerCloseResult {
+        val m = muxer ?: return MuxerCloseResult.Stopped
+        muxer = null
+        val wasStarted = started
+        started = false
+        val result = if (wasStarted) {
+            runCatching { m.stop() }.fold(
+                onSuccess = { MuxerCloseResult.Stopped },
+                onFailure = { e -> MuxerCloseResult.StopFailed(e.javaClass.simpleName) },
+            )
+        } else {
+            MuxerCloseResult.Stopped
+        }
+        runCatching { m.release() }
+        runCatching { descriptor.close() }
+        Timber.i(
+            "[Media][recorder][MediaMuxerSink] why=%s tracks=%d result=%s",
+            why, trackCount, result.javaClass.simpleName,
+        )
+        return result
+    }
+    // END_BLOCK_MUXER_CLOSE
+}
+
 sealed interface RecorderStopResult {
     // No file was open at stop (nothing recorded, or an earlier split / failure already closed it).
     object NotOpen : RecorderStopResult
