@@ -1,11 +1,11 @@
 // FILE: Mp4RecorderTest.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Executable contract for the recording engine (REC-02, Pitfall 1): tap -> recorder -> MuxerSink seam
-//     on one shared clock with per-file re-baseline, never-blocking emitter, guarded stop.
+//     on one shared clock with per-file re-baseline, never-blocking emitter, guarded stop, one file per generation.
 //   SCOPE: end-to-end tap wiring and track-open ordering, cross-track arrival offset, video-only file with late
-//     audio dropped, queue-overflow never-blocks, tap passivity. Split / identity-change / concurrency / stop-crash
-//     cases are added by plan 08-01 Task 2 in this same file.
+//     audio dropped, queue-overflow never-blocks, tap passivity; REC-02: split re-baseline, identity self-split,
+//     concurrent stop+release idempotence, stop-crash tolerance.
 //   DEPENDS: M-MEDIA-RECORD (Mp4Recorder, MuxerSink, RecordingTap), M-STREAM-CORE (DecodableFrame, AacConfig)
 //   LINKS: V-M-MEDIA-RECORD
 //   ROLE: TEST
@@ -37,8 +37,10 @@ import java.util.concurrent.TimeUnit
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 08-01: Task 1 scenarios (end-to-end shared clock, video-only file,
-//     never-blocks emitter, tap passivity).
+//   LAST_CHANGE: v0.2.0 - GSD plan 08-01 Task 2 (REC-02): split re-baseline, identity self-split, concurrent
+//     stop+release idempotence, stop-crash tolerance scenarios.
+//   PREVIOUS: v0.1.0 - GSD plan 08-01 Task 1: end-to-end shared clock, video-only file, never-blocks emitter,
+//     tap passivity.
 // END_CHANGE_SUMMARY
 
 class Mp4RecorderTest {
@@ -324,4 +326,134 @@ class Mp4RecorderTest {
         assertTrue(recorder.stats().videoSamples >= 1)
         assertTrue(recorder.stats().audioSamples >= 1)
     }
+
+    // START_BLOCK_REC02_TESTS
+    // Deterministic helper: hold the worker while samples are queued, then let one pump see them in push order.
+    private fun withWorkerBlocked(push: () -> Unit) {
+        val release = CountDownLatch(1)
+        poster.post { release.await(10, TimeUnit.SECONDS) }
+        push()
+        release.countDown()
+        poster.awaitIdle()
+    }
+
+    @Test
+    fun `split mid stream closes the file once and the next file re-baselines on its first key frame`() {
+        recorder.start(sink, audioEnabled = false)
+        poster.awaitIdle()
+        withWorkerBlocked {
+            nowNs = 100_000_000L
+            videoTap.onFrame(frame(key = true))
+            nowNs = 150_000_000L
+            videoTap.onFrame(frame(key = false))
+        }
+
+        // REC-02: split closes the open file exactly once; the coordinator supplies the NEXT file's sink with a
+        // follow-up start() (the same fake instance here - one MuxerSink per file is a production-sink contract).
+        recorder.split("manual")
+        recorder.start(sink, audioEnabled = false)
+        poster.awaitIdle()
+        withWorkerBlocked {
+            nowNs = 300_000_000L
+            videoTap.onFrame(frame(key = true))
+            nowNs = 350_000_000L
+            videoTap.onFrame(frame(key = false))
+        }
+
+        val stop = recorder.stop()
+        assertTrue(stop is RecorderStopResult.Closed)
+
+        assertEquals(2, sink.closes.size)
+        assertEquals("manual", sink.closes[0].why)
+        assertEquals("stop", sink.closes[1].why)
+
+        val vw = sink.videoWrites
+        assertEquals(4, vw.size)
+        assertEquals(0L, vw[0].ptsUs) // first file baseline
+        assertEquals(50_000L, vw[1].ptsUs)
+        assertTrue(vw[2].keyFrame)
+        assertEquals(0L, vw[2].ptsUs) // second file's first written sample is the key frame re-baselined to 0
+        assertEquals(50_000L, vw[3].ptsUs)
+        assertEquals(1, recorder.stats().splits)
+        assertEquals(2, recorder.stats().filesClosed)
+    }
+
+    @Test
+    fun `identity change closes the file before the new format is written`() {
+        recorder.start(sink, audioEnabled = false)
+        poster.awaitIdle()
+        withWorkerBlocked {
+            nowNs = 100_000_000L
+            videoTap.onFrame(frame(key = true))
+            nowNs = 150_000_000L
+            videoTap.onFrame(frame(key = false))
+        }
+
+        // A key frame of a different stream identity without any external split signal: the recorder self-splits
+        // with reason=format-change BEFORE the new format is written (REC-02 defense in depth).
+        val hdSps = nal(0x67, 0x64, size = 24)
+        val hdPps = nal(0x68, size = 6)
+        val hdPayload = annexB(hdSps, hdPps, idr)
+        val hdCsd = listOf(sc4 + hdSps, sc4 + hdPps)
+        withWorkerBlocked {
+            nowNs = 300_000_000L
+            videoTap.onFrame(frame(key = true, width = 1920, height = 1080, csd = hdCsd, payload = hdPayload))
+        }
+
+        val stop = recorder.stop()
+        assertTrue(stop is RecorderStopResult.NotOpen)
+
+        assertEquals(1, sink.closes.size)
+        assertEquals("format-change", sink.closes[0].why)
+        // No sample of the new format entered the old track: only the two SD samples were ever written.
+        assertEquals(2, sink.videoWrites.size)
+        assertTrue(sink.videoWrites.none { it.sample.contentEquals(hdPayload) })
+        assertTrue(sink.videoWrites.none { it.ptsUs < 0L })
+        assertEquals(1, recorder.stats().filesClosed)
+        assertEquals(0, recorder.stats().filesFailed)
+    }
+
+    @Test
+    fun `concurrent stop and release close the open file exactly once`() {
+        recorder.start(sink, audioEnabled = false)
+        poster.awaitIdle()
+        withWorkerBlocked {
+            nowNs = 100_000_000L
+            videoTap.onFrame(frame(key = true))
+        }
+
+        // REC-02 concurrency criterion (flagged spec-less edge, authored here, device-closed in plan 08-05):
+        // stop() and release() from two threads simultaneously - no exception, at most one sink.close per file.
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val t1 = Thread { runCatching { recorder.stop() }.onFailure { failure.compareAndSet(null, it) } }
+        val t2 = Thread { runCatching { recorder.release() }.onFailure { failure.compareAndSet(null, it) } }
+        t1.start()
+        t2.start()
+        t1.join(5000)
+        t2.join(5000)
+
+        assertEquals(null, failure.get())
+        assertEquals(1, sink.closes.size)
+        assertEquals(false, recorder.stats().active)
+    }
+
+    @Test
+    fun `stop returns a failure result instead of throwing when the sink close fails`() {
+        sink.closeResult = MuxerCloseResult.StopFailed("IllegalStateException")
+        recorder.start(sink, audioEnabled = false)
+        poster.awaitIdle()
+        withWorkerBlocked {
+            nowNs = 100_000_000L
+            videoTap.onFrame(frame(key = true))
+        }
+
+        val stop = recorder.stop()
+        val closed = stop as RecorderStopResult.Closed
+        val failed = closed.close as MuxerCloseResult.StopFailed
+        assertEquals("IllegalStateException", failed.errorClass)
+        assertEquals(1, sink.closes.size)
+        assertEquals(1, recorder.stats().filesFailed)
+        assertEquals(false, recorder.stats().active)
+    }
+    // END_BLOCK_REC02_TESTS
 }

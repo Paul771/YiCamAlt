@@ -1,5 +1,5 @@
 // FILE: Mp4Recorder.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Record the live Annex-B video + AAC audio stream into MP4 files (REC-02) behind a MediaMuxer seam:
 //     one file per generation, one shared arrival clock with per-file re-baseline, the emitting thread never blocks.
@@ -48,16 +48,24 @@ import java.util.concurrent.atomic.AtomicLong
 //   MediaMuxerSink - production MuxerSink: one MediaMuxer + descriptor per instance; MediaFormat built internally
 //     (csd-0/csd-1 keys from the normalized Annex-B list), muxer created at the first track open, started lazily at
 //     the first write, per-track monotonic guard, runCatching stop -> release -> descriptor close.
-//   RecorderStopResult - NotOpen | Closed(close) returned by Mp4Recorder.stop().
+//   RecorderStopResult - NotOpen | Closed(close) returned by Mp4Recorder.stop(); Closed(StopFailed) surfaces the
+//     muxer failure class of an aborted file to the coordinator (REC-02).
 //   RecorderStats - value-free counters: active, filesClosed, filesFailed, videoSamples, audioSamples, dropped, splits.
 //   RecorderPoster - worker seam: post(task) onto ONE serial worker, quit() releases it (idempotent).
 //   HandlerRecorderPoster - production RecorderPoster: lazily starts the named HandlerThread per the VideoDecoder
 //     ensureThread shape.
-//   Mp4Recorder - the recording engine (class contract on the class).
+//   Mp4Recorder - the recording engine (class contract on the class). REC-02 lifecycle: split(reason, audioEnabled)
+//     closes the open file exactly once on the worker and is a counted no-op without one; a key frame whose
+//     (mime, size, csd) identity differs from the open file's SELF-SPLITS with reason=format-change before the new
+//     format is written; write failures map to close(why=write-error); stop() / split() / release() are race-safe
+//     under concurrent invocation (worker-confined file state + @Volatile flags) and close at most one file.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 08-01: created (REC-02 engine, Pitfall 1 never-blocks emitter, ARCHITECTURE F1
+//   LAST_CHANGE: v0.2.0 - GSD plan 08-01 Task 2 (REC-02): split semantics, one file per generation, failure
+//     tolerance and concurrency idempotence JVM-proven (split / identity self-split / concurrent stop+release /
+//     stop-crash tolerance). INVARIANT: split / stop / release close at most one file and never throw.
+//   PREVIOUS: v0.1.0 - GSD plan 08-01 Task 1: created (REC-02 engine, Pitfall 1 never-blocks emitter, ARCHITECTURE F1
 //     one shared arrival clock with per-file re-baseline, D-01/D-02 audio-track discipline). INVARIANT: logs carry
 //     reasons, counts, booleans, mime names and sizes only - never frame bytes, URI, path or camera name.
 //     INVARIANT: onVideoFrame / onAudioFrame / split / stop / release never throw and never block on muxer work.
