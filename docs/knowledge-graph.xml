@@ -861,7 +861,8 @@
       <depends>M-STREAM-CORE, M-MEDIA</depends>
       <verification-ref>V-M-MEDIA-RECORD</verification-ref>
       <annotations>
-        <export-Mp4Recorder PURPOSE="Recording engine: bounded drop-oldest queues, dedicated media-recorder worker via RecorderPoster, start/split/stop/release/stats, one shared arrival clock with per-file pts re-baseline, stop-crash tolerance (BLOCK_RECORDER_START, BLOCK_RECORDER_OPEN_FILE, BLOCK_RECORDER_PUMP, BLOCK_RECORDER_SAMPLE, BLOCK_RECORDER_QUEUE, BLOCK_RECORDER_CLOSE_FILE)" />
+        <export-Mp4Recorder PURPOSE="Recording engine: bounded drop-oldest queues, dedicated media-recorder worker via RecorderPoster, start/split/stop/release/stats, one shared arrival clock with per-file pts re-baseline, stop-crash tolerance, selfSplits emission on autonomous closes, 10s STOP_WAIT_MS + TimedOut result (BLOCK_RECORDER_START, BLOCK_RECORDER_OPEN_FILE, BLOCK_RECORDER_PUMP, BLOCK_RECORDER_SAMPLE, BLOCK_RECORDER_QUEUE, BLOCK_RECORDER_CLOSE_FILE)" />
+        <type-RecorderSelfSplit PURPOSE="Event emitted on autonomous Mp4Recorder closes (format-change / write-error) so RecordingCoordinator finalizes File 1 and re-arms File 2" />
         <export-RecordingVideoTap PURPOSE="Passive tee over DecodableFrameSink: forwards to the pipeline first, copies into the recorder only while active (BLOCK_TAP_VIDEO)" />
         <export-RecordingAudioTap PURPOSE="Passive tee over AacFrameSink; audioSeenAtMs feeds the D-02 per-file audio decision (BLOCK_TAP_AUDIO)" />
         <export-MuxerSink PURPOSE="Seam over MediaMuxer: openVideoTrack/openAudioTrack(csd), writeSampleData per track with the monotonic guard; a MuxerSink owns exactly one file" />
@@ -874,7 +875,7 @@
       <tests>app/src/test/java/com/yicamalt/media/Mp4RecorderTest.kt</tests>
       <tests>app/src/test/java/com/yicamalt/media/RecordingStoreTest.kt</tests>
       <tests>app/src/test/java/com/yicamalt/stream/NalUtilsTest.kt</tests>
-      <change-summary phase="08-zapis-live-strima-v-mp4" plan="08-01/08-02" verification="jvm-passed">2026-11-29: recording engine (taps, Mp4Recorder, MuxerSink/MediaMuxerSink, toAvcc + feedAvcc probe constant) and the two-phase store; JVM: Mp4RecorderTest 8, RecordingStoreTest 6, NalUtilsTest toAvcc vectors, full suite 1136/0. Annex-B vs AVCC device probe (feedAvcc) in plan 08-05; device drills in 08-DEVICE-VERIFICATION.md.</change-summary>
+      <change-summary phase="08-zapis-live-strima-v-mp4" plan="08-01/08-02/08-05" verification="device-passed">2026-11-30: recording engine + two-phase store device-verified on Xiaomi Mi 9 (feedAvcc = false Annex-B confirmed; Mp4Recorder v0.3.2 added RecorderSelfSplit + 10s STOP_WAIT_MS + TimedOut); JVM 1138/0; 08-DEVICE-VERIFICATION.md 8/8 PASS.</change-summary>
     </M-MEDIA-RECORD>
 
     <M-LIVE-RECORD NAME="LiveRecording" TYPE="CORE_LOGIC" STATUS="implemented">
@@ -890,7 +891,7 @@
         <fn-toggleRecording PURPOSE="LiveViewModel REC toggle with the saveSnapshot rendering guard; LiveViewTexts.REC_* toasts; LiveEvent.RecordingSaved(text, uri) carries the uri to the UI only — never logged (BLOCK_SNAPSHOT family convention, value-free [LiveView][record][BLOCK_REC_*] anchors)" />
       </annotations>
       <tests>app/src/test/java/com/yicamalt/ui/live/LiveViewModelTest.kt</tests>
-      <change-summary phase="08-zapis-live-strima-v-mp4" plan="08-03/08-05" verification="jvm-passed">2026-11-29: coordinator + VM wiring; JVM: 9 LiveViewModelTest recording cases, full suite 1136/0. Device end-to-end (button -> indicator -> Movies/YiCamAlt -> player) and the REC-02 drills stay 08-05 device work.</change-summary>
+      <change-summary phase="08-zapis-live-strima-v-mp4" plan="08-03/08-05" verification="device-passed">2026-11-30: coordinator (v0.1.2, selfSplits subscription + TimedOut preservation) + VM wiring device-verified on Mi 9: REC button -> indicator -> Movies/YiCamAlt -> player, HD↔SD split, background/close auto-stop, 28m09s stress test (0 queue-overflow); JVM 1138/0.</change-summary>
     </M-LIVE-RECORD>
 
     <!-- CrossLinks: module dependencies -->

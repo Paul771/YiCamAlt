@@ -13,12 +13,12 @@
 | Параметр | Значение |
 |---|---|
 | Репозиторий | `https://github.com/Paul771/YiCamAlt`, ветка `master`, Git LFS для `_apk/`; работа фазы 7 — ветка `gsd/phase-7-fixes` |
-| Текущий статус | **GSD Phase 7 (07-regression-fixes): implemented, release 1.0.2 ready** — исправлен звук live TNP (нативный ADTS декодер KEY_IS_ADTS=1), авто-прыжок на начало записи при выборе даты в календаре архива (H-R9), устранено заикание слайдшоу SD-архива (емкость FrameQueue увеличена с 8 до 48); versionCode 10002, versionName 1.0.2 |
-| Планы GSD | Фаза 7 — `.planning/phases/07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
+| Текущий статус | **GSD Phase 8 (Запись live-стрима в MP4): COMPLETE** — движок записи MP4 (Mp4Recorder v0.3.2, RecordingCoordinator v0.1.2, RecordingStore, REC UI) прошёл полную верификацию на Xiaomi Mi 9 (`feedAvcc = false` Annex-B подтверждён, HD↔SD split, 28-мин стресс-тест с 0 queue-overflow, auto-stop на close и background); JVM 1138/0 |
+| Планы GSD | Фаза 8 — `.planning/phases/08-zapis-live-strima-v-mp4/`; фаза 7 — `07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
 | Сборка релиза | Инструкция в `docs/RELEASE.md`. Ключ подписи хранится вне репозитория (в `%USERPROFILE%\.yicamalt\`), пароли в Git не попадают; резервная копия делается пользователем |
 | Устройство | Физический телефон Xiaomi Mi 9 по USB; эмулятор не нужен |
-| Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6) |
-| Следующий шаг | Собрать релизный APK 1.0.2 из чистого клона (`tools/clean-clone-build.ps1`), проверить чекером (`tools/check-release-apk.ps1`), установить на Xiaomi Mi 9 и выполнить верификацию |
+| Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6); 7) REC-01/REC-02: запись live в MP4 (Phase 8) |
+| Следующий шаг | Переход к Phase 9 (Локальные уведомления о событиях: WorkManager 2.9.1 polling, per-camera настройки, MIUI-онбординг, DEBT-01) |
 
 ### 0.11 GSD Phase 7: регрессионные исправления и релиз 1.0.2 (2026-11-15)
 
@@ -37,7 +37,7 @@
 3. **PTS-ребейзинг на общий arrival-clock:** обе дорожки штампуются в момент постановки в очередь (единый clock рекордера); pts каждого файла начинается с 0 — arm-2 таймстемпы никогда не попадают в открытый файл (Pitfall 2, ARCHITECTURE F1 Risks).
 4. **runCatching-stop + MediaStore-жизненный цикл (D-04):** сбой любой ветки teardown не теряет запись: finalize при подтверждённом закрытии, abort с удалением pending-строки, ошибки не выбрасываются за границу координатора (RecorderStopResult / RecordingFinalResult).
 5. **Disk pre-flight перед стартом (D-05):** свободное место ниже `RecordingSpec.MIN_FREE_BYTES` (50 MiB) — старт отказывается состоянием REC_STORAGE, MediaStore-строка не открывается; лимит длительности записи отсутствует (D-05), REC-индикатор всегда виден (D-07).
-6. **Формат подачи видео:** `Annex-B/AVCC feeding format: TBD — resolved in Phase 8 device probe` (одна константа `feedAvcc` в `Mp4Recorder.kt`; fallback — `NalUtils.toAvcc`, 08-01 Task 3).
+6. **Формат подачи видео:** `Annex-B/AVCC feeding format: feedAvcc = false (Annex-B) CONFIRMED on Xiaomi Mi 9` (`OMX.qcom.video.decoder.avc` + `MediaMuxer` / `MPEG4Writer`). В ходе device-дриллов на Mi 9 исправлены: (а) `RecorderSelfSplit` / `selfSplits` в `Mp4Recorder v0.3.2` + `RecordingCoordinator v0.1.2` для автономного закрытия файла при HD↔SD, (б) `STOP_WAIT_MS = 10_000L` и `RecorderStopResult.TimedOut` (HD `moov` flush на флеш Mi 9 занимал ~1023 мс > 1 с). Все 8 критериев `08-DEVICE-VERIFICATION.md` закрыты (включая 28-минутную запись 464.5 МБ с 0 `queue-overflow`).
 
 Модули в GRACE-артефактах: M-MEDIA-RECORD, M-LIVE-RECORD (знание-граф, dev-plan, verification-plan). Устройство: физические дриллы REC-01/REC-02 — `.planning/phases/08-zapis-live-strima-v-mp4/08-DEVICE-VERIFICATION.md` (план 08-05, конец фазы). Камеры в именах файлов/логах — только пользовательские метки, без серийников (redaction rule).
 

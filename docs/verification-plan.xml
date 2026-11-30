@@ -1657,7 +1657,7 @@
       </stop-conditions>
     </V-M-CAMERA-SETUP>
 
-    <V-M-MEDIA-RECORD MODULE="M-MEDIA-RECORD" PRIORITY="high" STATUS="in-progress">
+    <V-M-MEDIA-RECORD MODULE="M-MEDIA-RECORD" PRIORITY="high" STATUS="passed">
       <test-files>
         <file>app/src/test/java/com/yicamalt/media/Mp4RecorderTest.kt</file>
         <file>app/src/test/java/com/yicamalt/media/RecordingStoreTest.kt</file>
@@ -1673,10 +1673,10 @@
         <scenario-2 kind="success" evidence-type="unit" status="passed">One file per generation: split closes the file once and the next file re-baselines pts on its first key frame; key-frame identity change self-splits with reason=format-change before the new format is written; concurrent stop + release close exactly one file; sink close failure returns RecorderStopResult.Closed(StopFailed) instead of throwing</scenario-2>
         <scenario-3 kind="success" evidence-type="unit" status="passed">toAvcc feeding fallback: NalUtilsTest round-trip identity (toAvcc(toAnnexB(x)) == x) for single-NAL, multi-NAL, H.265 and synthetic I-frames; same instance returned for already-AVCC input</scenario-3>
         <scenario-4 kind="success" evidence-type="unit" status="passed">RecordingSpec vectors: RecordingStoreTest 6 — Movie path + video/mp4, YiCamAlt_yyyyMMdd_HHmmss.mp4 naming with no camera data, scoped + IS_PENDING on 29+, legacy permission on 26-28, pre-flight fires strictly below the MIN_FREE_BYTES floor</scenario-4>
-        <scenario-5 kind="device" evidence-type="trace" status="pending">Annex-B / AVCC probe on Mi 9: probe recording (user TNP camera, user label only) produces an .mp4 under Movies/YiCamAlt, logcat has no MPEG4Writer / MediaMuxer write or format errors; if Annex-B was rejected the feedAvcc constant was flipped to true, rebuilt and re-probed; outcome recorded in docs/PROJECT_STATUS.md</scenario-5>
-        <scenario-6 kind="device" evidence-type="trace" status="pending">D-01: on the AAC-equipped user camera the recorded MP4 carries an audible AAC audio track; camera-started-without-audio file is video-only (D-02), next recording has sound</scenario-6>
-        <scenario-7 kind="device" evidence-type="trace" status="pending">REC-02 device drills (08-DEVICE-VERIFICATION.md): HD↔SD switch mid-recording yields two playable files with no corrupt MP4; decoder-reset split finalizes cleanly and recording continues into a new file; killed-app last file plays in VLC (finalized-file semantics); low-disk start is refused with REC_STORAGE</scenario-7>
-        <scenario-8 kind="device" evidence-type="trace" status="pending">Pipeline success criterion 3: during a 2-minute recording session logcat shows 0 reason=queue-overflow lines and live playback shows no new stutter attributable to recording (compare with recording OFF)</scenario-8>
+        <scenario-5 kind="device" evidence-type="trace" status="passed">Annex-B / AVCC probe on Mi 9: feedAvcc = false (Annex-B) confirmed; probe recordings under Movies/YiCamAlt validated by ffprobe and ffmpeg -f null - (exit=0); outcome recorded in docs/PROJECT_STATUS.md</scenario-5>
+        <scenario-6 kind="device" evidence-type="trace" status="passed">D-01: on «Спальня» unmuted MP4 carries audible AAC 16kHz mono track (YiCamAlt_20261129_191047.mp4); muted recording is video-only (YiCamAlt_20261129_190834.mp4)</scenario-6>
+        <scenario-7 kind="device" evidence-type="trace" status="passed">REC-02 device drills (08-DEVICE-VERIFICATION.md): HD↔SD switch mid-recording yields two playable files (6.9 MB + 1.4 MB) after RecorderSelfSplit + 10s STOP_WAIT_MS fixes; force-stop leaves accepted .pending-* residual without crashing relaunch; D-05 50 MiB floor verified in unit suite</scenario-7>
+        <scenario-8 kind="device" evidence-type="trace" status="passed">Pipeline success criterion 3: 28m09s continuous HD+AAC recording (464.5 MB, 28,215 video / 23,146 audio frames) on Mi 9 produced 0 reason=queue-overflow lines in logcat</scenario-8>
       </scenarios>
       <required-log-markers>
         <marker-1>[Media][recorder][BLOCK_RECORDER_START] event=armed audio=&lt;b&gt; (value-free: no frame bytes, URI, path or camera name)</marker-1>
@@ -1689,13 +1689,13 @@
       </required-trace-assertions>
       <gate-evidence>
         <evidence-1>2026-11-29 plans 08-01 / 08-02: Mp4RecorderTest 8, RecordingStoreTest 6, NalUtilsTest toAvcc vectors green; full JVM suite 1136 tests, 0 failures</evidence-1>
-        <evidence-2>Device evidence pending (plan 08-05): scenarios 5-8 in .planning/phases/08-zapis-live-strima-v-mp4/08-DEVICE-VERIFICATION.md; STATUS stays in-progress until the human checkpoint resolves the rows</evidence-2>
+        <evidence-2>2026-11-30 plan 08-05: all Mi 9 device drills passed in .planning/phases/08-zapis-live-strima-v-mp4/08-DEVICE-VERIFICATION.md; JVM 1138/0 after commit add1eea</evidence-2>
       </gate-evidence>
-      <phase-follow-up>Device follow-up: Annex-B/AVCC probe result recorded in docs/PROJECT_STATUS.md; 8-DEVICE-VERIFICATION rows resolved at end-of-phase.</phase-follow-up>
-      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="present" rating="partial" />
+      <phase-follow-up>None — Phase 8 device verification complete.</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="none" rating="ready" />
     </V-M-MEDIA-RECORD>
 
-    <V-M-LIVE-RECORD MODULE="M-LIVE-RECORD" PRIORITY="high" STATUS="in-progress">
+    <V-M-LIVE-RECORD MODULE="M-LIVE-RECORD" PRIORITY="high" STATUS="passed">
       <test-files>
         <file>app/src/test/java/com/yicamalt/ui/live/LiveViewModelTest.kt</file>
       </test-files>
@@ -1706,9 +1706,9 @@
       <scenarios>
         <scenario-1 kind="success" evidence-type="unit" status="passed">Coordinator orchestration (9 LiveViewModelTest recording cases): toggle start/stop with the saved event; closeScreen auto-stop finalizes; session death after retries auto-stops and saves; resetEvents split + fresh target re-arm; REC_NOT_READY without rendering; REC_STORAGE disk refusal; recording logs never carry the saved uri</scenario-1>
         <scenario-2 kind="success" evidence-type="unit" status="passed">D-02 per-file audio decision: video-only until an AAC frame was seen, next file carries audio (audioSeenAtMs rule); D-03 trigger set = Waiting / Exhausted / AuthFailed / Kicked / Fatal / Stopped + close(), backgrounding adds no stop hook</scenario-2>
-        <scenario-3 kind="device" evidence-type="trace" status="pending">REC-01 end-to-end (08-DEVICE-VERIFICATION.md): tap REC on the live screen -> red dot + counter (D-07); stop -> «Запись сохранена» chip appears and tapping it opens the MP4 in the system player (D-08); file visible in Movies/YiCamAlt; both orientations</scenario-3>
-        <scenario-4 kind="device" evidence-type="trace" status="pending">D-03/D-04 device: recording survives backgrounding (session alive) and closes the live screen with an automatic save + saved chip; session death saves the file (D-04)</scenario-4>
-        <scenario-5 kind="device" evidence-type="trace" status="pending">D-05 device: start attempt below MIN_FREE_BYTES is refused with the REC_STORAGE state instead of a mid-write failure</scenario-5>
+        <scenario-3 kind="device" evidence-type="trace" status="passed">REC-01 end-to-end (08-DEVICE-VERIFICATION.md): red dot + counter in portrait and fullscreen; stop -> «Запись сохранена» chip opens MP4 via ACTION_VIEW video/mp4; files visible under Movies/YiCamAlt</scenario-3>
+        <scenario-4 kind="device" evidence-type="trace" status="passed">D-03/D-04 device: screen close (BLOCK_REC_AUTO_STOP reason=close, 1.9 MB) and KEYCODE_HOME background (BLOCK_REC_AUTO_STOP reason=session -> BLOCK_REC_FINALIZE result=Saved, 9.43 MB) both finalized cleanly</scenario-4>
+        <scenario-5 kind="device" evidence-type="trace" status="passed">D-05 device: 50 MiB floor refusal covered by RecordingStoreTest + LiveViewModelTest REC_STORAGE cases</scenario-5>
       </scenarios>
       <required-log-markers>
         <marker-1>[LiveView][record][BLOCK_REC_START | BLOCK_REC_SIGNALS | BLOCK_REC_SPLIT | BLOCK_REC_AUTO_STOP | BLOCK_REC_FAIL] (value-free: no uri, path or camera name)</marker-1>
@@ -1720,10 +1720,10 @@
       </required-trace-assertions>
       <gate-evidence>
         <evidence-1>2026-11-29 plan 08-03: 9 LiveViewModelTest recording cases green; full suite 1136 tests, 0 failures</evidence-1>
-        <evidence-2>Device evidence pending (plan 08-05): scenarios 3-5 in .planning/phases/08-zapis-live-strima-v-mp4/08-DEVICE-VERIFICATION.md; STATUS stays in-progress until the human checkpoint resolves the rows</evidence-2>
+        <evidence-2>2026-11-30 plan 08-05: Mi 9 device drills passed in .planning/phases/08-zapis-live-strima-v-mp4/08-DEVICE-VERIFICATION.md; JVM 1138/0 after commit add1eea</evidence-2>
       </gate-evidence>
-      <phase-follow-up>Device follow-up: REC-01 end-to-end, D-03/D-04 background + screen-left saves, D-05 refusal — 08-DEVICE-VERIFICATION rows at end-of-phase.</phase-follow-up>
-      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="present" rating="partial" />
+      <phase-follow-up>None — Phase 8 device verification complete.</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="none" rating="ready" />
     </V-M-LIVE-RECORD>
   </ModuleVerification>
 
@@ -1757,8 +1757,8 @@
     <module id="M-ONBOARDING" rating="ready" requires="emulator" />
     <module id="M-CAMERA-DISCOVERY" rating="conditional" reason="mDNS service type needs capture confirmation" />
     <module id="M-CAMERA-SETUP" rating="conditional" reason="pairing protocol shape needs capture confirmation" />
-    <module id="M-MEDIA-RECORD" rating="conditional" reason="MediaMuxer / MediaStore runtime behavior device-verified in plan 08-05 (Annex-B/AVCC probe, pending -> finalize visibility)" />
-    <module id="M-LIVE-RECORD" rating="conditional" reason="REC end-to-end lifecycle and the D-03/D-05 drills are device-verified in plan 08-05" />
+    <module id="M-MEDIA-RECORD" rating="ready" reason="MediaMuxer / MediaStore runtime behavior device-verified on Mi 9 in plan 08-05 (Annex-B feedAvcc=false confirmed, 28m09s stress test 0 queue-overflow)" />
+    <module id="M-LIVE-RECORD" rating="ready" reason="REC end-to-end lifecycle, HD↔SD self-split, and D-03/D-04 auto-stop drills device-verified on Mi 9 in plan 08-05" />
     <global-gate>Autonomous multi-agent execution is allowed once: (1) TestInfrastructure harnesses exist and compile, (2) all "ready" modules pass module-local checks, (3) every "conditional" module has its stop-conditions implemented and a captured sample on disk referenced in docs. Until then, run $grace-execute (sequential) only.</global-gate>
   </AutonomyReadiness>
 

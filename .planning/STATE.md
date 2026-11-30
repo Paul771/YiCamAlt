@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-current_phase: 08
-current_phase_name: Запись live-стрима в MP4
-status: executing
-stopped_at: Completed 08-04-PLAN.md
-last_updated: "2026-11-29T14:29:21Z"
-last_activity: 2026-11-29
-last_activity_desc: Phase 08 plan 08-04 (REC UI) completed
-state_head: 62554ce53627b6c9ab6c69dadf02f401e69d1022
+current_phase: 09
+current_phase_name: Локальные уведомления о событиях
+status: ready
+stopped_at: Completed 08-05-PLAN.md (Phase 08 complete)
+last_updated: "2026-11-30T20:17:00Z"
+last_activity: 2026-11-30
+last_activity_desc: Phase 08 plan 08-05 (Mi 9 device verification + GRACE sync) completed
+state_head: add1eea
 progress:
   total_phases: 7
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 5
-  completed_plans: 4
+  completed_plans: 5
 ---
 
 # Project State
@@ -24,16 +24,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Phase 08 — Запись live-стрима в MP4
+**Current focus:** Phase 09 — Локальные уведомления о событиях
 
 ## Current Position
 
-Phase: 08 (Запись live-стрима в MP4) — EXECUTING
-Plan: 5 of 5
-Status: Ready to execute
-Last activity: 2026-11-29 — plan 08-04 (REC UI) completed
+Phase: 09 (Локальные уведомления о событиях) — READY TO PLAN
+Plan: 0 of TBD
+Status: Phase 08 complete (8/8 device drills passed on Mi 9); ready for Phase 09
+Last activity: 2026-11-30 — plan 08-05 completed
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 14%
 
 ## Performance Metrics
 

@@ -21,8 +21,8 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### Recording (запись live)
 
-- [ ] **REC-01**: User can start and stop a manual recording of live view; a REC indicator is visible while recording; the MP4 lands in Movies/YiCamAlt via MediaStore
-- [ ] **REC-02**: A recording in progress finalizes cleanly (valid MP4, no corruption) on decoder reset or HD↔SD quality change (one file per generation)
+- [x] **REC-01**: User can start and stop a manual recording of live view; a REC indicator is visible while recording; the MP4 lands in Movies/YiCamAlt via MediaStore
+- [x] **REC-02**: A recording in progress finalizes cleanly (valid MP4, no corruption) on decoder reset or HD↔SD quality change (one file per generation)
 
 ### Grid (мультикамерный вид)
 
