@@ -1,13 +1,14 @@
 // FILE: EventPollWorker.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Periodic WorkManager worker that refreshes cloud alerts, queries new events since watermark,
-//     and triggers local notifications via EventNotifier.
+//     applies NotificationPolicy, and triggers local notifications via EventNotifier.
 //   SCOPE: @HiltWorker EventPollWorker.doWork() with session/toggle guards, first-run watermark init,
-//     AlertSyncService.refresh(), EventDao.since(), watermark advancement, and value-free Timber logs.
+//     AlertSyncService.refresh(), EventDao.since(), watermark advancement (even when suppressed),
+//     NotificationPolicy.filter(), and value-free Timber logs.
 //   DEPENDS: M-AUTH (SessionSource), M-EVENT (AlertSyncService), M-LOCAL-DB (EventDao),
-//     M-CONFIG (SettingsStore), M-PUSH (EventNotifier)
-//   LINKS: M-PUSH, V-M-PUSH, NOTF-02, T-09-01, T-09-02
+//     M-CONFIG (SettingsStore), M-PUSH (EventNotifier, NotificationPolicy)
+//   LINKS: M-PUSH, V-M-PUSH, NOTF-02, NOTF-03, T-09-01, T-09-02
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -25,13 +26,15 @@ import com.yicamalt.event.SyncResult
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import timber.log.Timber
+import java.time.LocalTime
 
 // START_MODULE_MAP
 //   EventPollWorker - @HiltWorker CoroutineWorker polling AlertSyncService.refresh() and notifying on new events.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - Phase 09-01 (NOTF-02): created WorkManager CoroutineWorker for local event polling.
+//   LAST_CHANGE: v0.2.0 - Phase 09-02 (NOTF-03): wired NotificationPolicy.filter() while always advancing watermark.
+//   PREV_CHANGE: v0.1.0 - Phase 09-01 (NOTF-02): created WorkManager CoroutineWorker for local event polling.
 // END_CHANGE_SUMMARY
 
 @HiltWorker
@@ -78,10 +81,17 @@ class EventPollWorker @AssistedInject constructor(
 
         val syncResult = alertSyncService.refresh()
         val newEvents = eventDao.since(watermarkMs)
-        if (newEvents.isNotEmpty()) {
+        val nowMinutes = LocalTime.now().let { it.hour * 60 + it.minute }
+        val policyResult = if (newEvents.isNotEmpty()) {
             val nextWatermark = maxOf(watermarkMs, newEvents.maxOf { it.timeMs })
             settingsStore.setLastNotifiedMs(nextWatermark)
-            eventNotifier.notify(newEvents)
+            NotificationPolicy.filter(newEvents, settingsStore, nowMinutes).also { filtered ->
+                if (filtered.events.isNotEmpty()) {
+                    eventNotifier.notify(filtered.events)
+                }
+            }
+        } else {
+            PolicyResult(emptyList())
         }
 
         val resultCode = when (syncResult) {
@@ -94,7 +104,14 @@ class EventPollWorker @AssistedInject constructor(
             is SyncResult.Failed -> RESULT_FAILED
         }
         settingsStore.setLastPollStatus(System.currentTimeMillis(), resultCode)
-        Timber.d("[Push][poll][BLOCK_POLL_EVENTS] sync=%s newEvents=%d", resultCode, newEvents.size)
+        Timber.d(
+            "[Push][poll][BLOCK_POLL_EVENTS] sync=%s newEvents=%d notifyEvents=%d suppressedQuiet=%s suppressedCameras=%d",
+            resultCode,
+            newEvents.size,
+            policyResult.events.size,
+            policyResult.suppressedQuiet,
+            policyResult.suppressedCameraCount,
+        )
 
         return if (syncResult is SyncResult.Offline && newEvents.isEmpty()) {
             Result.retry()

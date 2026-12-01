@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,7 +82,11 @@ private enum class ShellTab(val label: String, val icon: ImageVector) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppShellScreen(userId: String, onLogout: () -> Unit) {
+fun AppShellScreen(
+    userId: String,
+    openEventsTrigger: Int = 0,
+    onLogout: () -> Unit,
+) {
     var selected by remember { mutableIntStateOf(0) }
     // Plain remember on purpose: the cloud uid must not be written into the saved-instance Bundle.
     var liveCamera by remember { mutableStateOf<CameraInfo?>(null) }
@@ -91,6 +96,16 @@ fun AppShellScreen(userId: String, onLogout: () -> Unit) {
     var clipKey by remember { mutableStateOf<String?>(null) }
     // Same reason: the event time of an SD jump (EVT-04) stays out of the Bundle; null for a plain camera open.
     var liveArchiveMs by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(openEventsTrigger) {
+        if (openEventsTrigger > 0) {
+            liveCamera = null
+            liveArchiveMs = null
+            probeCamera = null
+            clipKey = null
+            selected = ShellTab.Events.ordinal
+        }
+    }
     // START_BLOCK_RENDER_SHELL
     val tabLabel = when {
         liveCamera != null -> "live"

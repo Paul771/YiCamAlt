@@ -105,7 +105,7 @@ class EventNotifier @Inject constructor(
         // Value-free PendingIntent (T-09-01 / SEC-01 / SEC-04): no deviceId or eventKey in extras.
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_TAB, TAB_EVENTS)
+            putExtra(MainActivity.EXTRA_OPEN_TAB, MainActivity.TAB_EVENTS)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -146,8 +146,6 @@ class EventNotifier @Inject constructor(
         private const val CHANNEL_DESCRIPTION = "Локальные уведомления о новых событиях камер"
         private const val APP_TITLE = "YiCamAlt"
         private const val DEFAULT_CAMERA_LABEL = "Камера"
-        private const val EXTRA_OPEN_TAB = "open_tab"
-        private const val TAB_EVENTS = "events"
         private const val REQUEST_CODE_OPEN_EVENTS = 9001
         const val NOTIFICATION_ID = 9001
     }

@@ -1,12 +1,13 @@
 // FILE: SettingsViewModel.kt
-// VERSION: 0.5.0
+// VERSION: 0.6.0
 // START_MODULE_CONTRACT
-//   PURPOSE: Settings screen view-model: view/edit the runtime API base URL override; debug endpoint probe;
-//     debug P2P check; debug alert probe.
-//   SCOPE: read current base URL, persist an override (resolved per request by M-HTTP), run the
-//     debug-only EndpointProbe once per press, run the debug-only native P2P check once per press, run the debug-only AlertProbe once per press.
-//   DEPENDS: M-CONFIG, M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER
-//   LINKS: M-CONFIG, M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER
+//   PURPOSE: Settings screen view-model: view/edit runtime API base URL override, local notification preferences
+//     (global, per-camera, quiet hours) and polling status, plus debug probes.
+//   SCOPE: read/write base URL override; manage NotificationUiState (global toggle, per-camera toggles,
+//     quiet hours, WorkInfo + last poll status); run debug-only EndpointProbe, P2P check, and AlertProbe.
+//   DEPENDS: M-CONFIG (ConfigModule, SettingsStore), M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER,
+//     M-CAMERA-LIST (CameraListPort), M-PUSH (EventPollScheduler)
+//   LINKS: M-CONFIG, M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER, M-PUSH, NOTF-03, NOTF-05, T-09-05
 //   ROLE: UI
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -14,7 +15,10 @@ package com.yicamalt.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.WorkInfo
+import com.yicamalt.camera.CameraListPort
 import com.yicamalt.config.ConfigModule
+import com.yicamalt.config.SettingsStore
 import com.yicamalt.debug.AlertProbe
 import com.yicamalt.debug.EndpointProbe
 import com.yicamalt.media.DecoderCatalog
@@ -24,32 +28,49 @@ import com.yicamalt.p2p.LoadState
 import com.yicamalt.p2p.NativeLibs
 import com.yicamalt.p2p.PpppRuntime
 import com.yicamalt.p2p.RuntimeState
+import com.yicamalt.push.EventPollScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
 
 // START_MODULE_MAP
-//   SettingsViewModel - exposes current base URL, persists changes, runs the debug endpoint probe and the
-//     debug P2P check (nativeCheck line, nativeCheckRunning) and the debug alert probe (runAlertProbe,
-//     alertProbeResults, alertProbeRunning).
+//   CameraNotificationItem - UI model for per-camera notification toggle (deviceId, name, enabled).
+//   NotificationUiState - combined notification prefs, camera toggles, quiet hours, and polling status.
+//   SettingsViewModel - exposes base URL, notification prefs/polling status, and debug probes.
 //   formatNativeCheck - builds the single value-free P2P check line.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.5.0 - GSD plan 05-00: debug alert probe (runAlertProbe), once per press, ignored while running.
-//   PREV_CHANGE: v0.4.0 - GSD plan 02-03: debug P2P check (criterion 1/4). One line: libs, ABI, PPPP API hex,
+//   LAST_CHANGE: v0.6.0 - Phase 09-02 (NOTF-03, NOTF-05): added NotificationUiState, per-camera/quiet-hours
+//     actions, and EventPollScheduler WorkInfo observation.
+//   PREV_CHANGE: v0.5.0 - GSD plan 05-00: debug alert probe (runAlertProbe), once per press, ignored while running.
+//   OLDER_CHANGE: v0.4.0 - GSD plan 02-03: debug P2P check (criterion 1/4). One line: libs, ABI, PPPP API hex,
 //     init code, TUTK libs, avc/hevc decoder names with hw/sw. Native calls run on PpppRuntime's own thread.
-//   OLDER_CHANGE: v0.3.0 - CAM-02: saveBaseUrl stores a MANUAL server (ConfigModule.setManualBaseUrl); the field
-//     shows only a manual server and stays empty in automatic mode, so pressing Save on an auto-selected
-//     gateway cannot pin it by accident. Empty = automatic server selection.
-//   OLDEST_CHANGE: v0.2.0 - Probe replaced by EndpointProbe (debug only); saveBaseUrl relies on per-request
-//     base URL resolution (httpClient.rebuild() is now a logging no-op).
+//   OLDEST_CHANGE: v0.3.0 - CAM-02: saveBaseUrl stores a MANUAL server (ConfigModule.setManualBaseUrl).
 // END_CHANGE_SUMMARY
+
+data class CameraNotificationItem(
+    val deviceId: String,
+    val name: String,
+    val enabled: Boolean,
+)
+
+data class NotificationUiState(
+    val notificationsEnabled: Boolean = true,
+    val cameras: List<CameraNotificationItem> = emptyList(),
+    val quietHoursEnabled: Boolean = false,
+    val quietStartMin: Int = 23 * 60,
+    val quietEndMin: Int = 7 * 60,
+    val lastPollMs: Long? = null,
+    val lastPollResult: String? = null,
+    val workerState: WorkInfo.State? = null,
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -59,7 +80,40 @@ class SettingsViewModel @Inject constructor(
     private val nativeLibs: NativeLibs,
     private val ppppRuntime: PpppRuntime,
     private val alertProbe: AlertProbe,
+    private val settingsStore: SettingsStore,
+    private val cameraListPort: CameraListPort,
+    private val eventPollScheduler: EventPollScheduler,
 ) : ViewModel() {
+
+    private val _notificationState = MutableStateFlow(
+        NotificationUiState(
+            notificationsEnabled = settingsStore.isNotificationsEnabled(),
+            quietHoursEnabled = settingsStore.isQuietHoursEnabled(),
+            quietStartMin = settingsStore.getQuietStartMinutes(),
+            quietEndMin = settingsStore.getQuietEndMinutes(),
+            lastPollMs = settingsStore.getLastPollMs(),
+            lastPollResult = settingsStore.getLastPollResult(),
+        ),
+    )
+    val notificationState: StateFlow<NotificationUiState> = _notificationState.asStateFlow()
+
+    init {
+        refreshCameras()
+        viewModelScope.launch {
+            runCatching {
+                eventPollScheduler.observeWorkInfo().collect { infos ->
+                    val state = infos.firstOrNull()?.state
+                    _notificationState.update {
+                        it.copy(
+                            workerState = state,
+                            lastPollMs = settingsStore.getLastPollMs(),
+                            lastPollResult = settingsStore.getLastPollResult(),
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     private val _alertProbeResults = MutableStateFlow<List<String>?>(null)
     val alertProbeResults: StateFlow<List<String>?> = _alertProbeResults.asStateFlow()
@@ -89,6 +143,107 @@ class SettingsViewModel @Inject constructor(
         httpClient.rebuild()
         _baseUrl.value = manualBaseUrlOrEmpty()
         // END_BLOCK_SAVE_BASE_URL
+    }
+
+    // START_CONTRACT: setNotificationsEnabled
+    //   PURPOSE: Toggle global local event notifications and schedule/cancel WorkManager polling.
+    //   INPUTS: { enabled: Boolean }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates SettingsStore, calls EventPollScheduler.ensureScheduled() or cancel()
+    //   LINKS: NOTF-03, EventPollScheduler
+    // END_CONTRACT: setNotificationsEnabled
+    fun setNotificationsEnabled(enabled: Boolean) {
+        // START_BLOCK_TOGGLE_NOTIFICATIONS
+        settingsStore.setNotificationsEnabled(enabled)
+        if (enabled) eventPollScheduler.ensureScheduled() else eventPollScheduler.cancel()
+        _notificationState.update { it.copy(notificationsEnabled = enabled) }
+        Timber.d("[Settings][notifications][BLOCK_TOGGLE_NOTIFICATIONS] enabled=%s", enabled)
+        // END_BLOCK_TOGGLE_NOTIFICATIONS
+    }
+
+    // START_CONTRACT: setCameraNotificationEnabled
+    //   PURPOSE: Toggle local notifications for a specific camera.
+    //   INPUTS: { deviceId: String, enabled: Boolean }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates SettingsStore disabled camera set and notificationState
+    //   LINKS: NOTF-03, T-09-05
+    // END_CONTRACT: setCameraNotificationEnabled
+    fun setCameraNotificationEnabled(deviceId: String, enabled: Boolean) {
+        // START_BLOCK_TOGGLE_CAMERA_NOTIFICATION
+        settingsStore.setCameraNotificationEnabled(deviceId, enabled)
+        _notificationState.update { state ->
+            state.copy(
+                cameras = state.cameras.map { cam ->
+                    if (cam.deviceId == deviceId) cam.copy(enabled = enabled) else cam
+                },
+            )
+        }
+        Timber.d("[Settings][notifications][BLOCK_TOGGLE_CAMERA_NOTIFICATION] enabled=%s", enabled)
+        // END_BLOCK_TOGGLE_CAMERA_NOTIFICATION
+    }
+
+    // START_CONTRACT: setQuietHoursEnabled
+    //   PURPOSE: Enable or disable quiet hours suppression.
+    //   INPUTS: { enabled: Boolean }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates SettingsStore and notificationState
+    //   LINKS: NOTF-03
+    // END_CONTRACT: setQuietHoursEnabled
+    fun setQuietHoursEnabled(enabled: Boolean) {
+        // START_BLOCK_TOGGLE_QUIET_HOURS
+        settingsStore.setQuietHoursEnabled(enabled)
+        _notificationState.update { it.copy(quietHoursEnabled = enabled) }
+        Timber.d("[Settings][notifications][BLOCK_TOGGLE_QUIET_HOURS] enabled=%s", enabled)
+        // END_BLOCK_TOGGLE_QUIET_HOURS
+    }
+
+    /** Update quiet hours start time (hour [0..23], minute [0..59]). */
+    fun setQuietStart(hour: Int, minute: Int) {
+        val startMin = hour.coerceIn(0, 23) * 60 + minute.coerceIn(0, 59)
+        val endMin = _notificationState.value.quietEndMin
+        settingsStore.setQuietHours(startMin, endMin)
+        _notificationState.update {
+            it.copy(
+                quietStartMin = settingsStore.getQuietStartMinutes(),
+                quietEndMin = settingsStore.getQuietEndMinutes(),
+            )
+        }
+    }
+
+    /** Update quiet hours end time (hour [0..23], minute [0..59]). */
+    fun setQuietEnd(hour: Int, minute: Int) {
+        val startMin = _notificationState.value.quietStartMin
+        val endMin = hour.coerceIn(0, 23) * 60 + minute.coerceIn(0, 59)
+        settingsStore.setQuietHours(startMin, endMin)
+        _notificationState.update {
+            it.copy(
+                quietStartMin = settingsStore.getQuietStartMinutes(),
+                quietEndMin = settingsStore.getQuietEndMinutes(),
+            )
+        }
+    }
+
+    /** Refresh cached camera list for per-camera notification toggles (safe when signed out). */
+    fun refreshCameras() {
+        viewModelScope.launch {
+            val disabled = settingsStore.getDisabledNotificationCameras()
+            val cams = runCatching { cameraListPort.cachedCameras() }
+                .getOrDefault(emptyList())
+                .map { cam ->
+                    CameraNotificationItem(
+                        deviceId = cam.deviceId,
+                        name = cam.name.ifBlank { "Камера" },
+                        enabled = cam.deviceId !in disabled,
+                    )
+                }
+            _notificationState.update {
+                it.copy(
+                    cameras = cams,
+                    lastPollMs = settingsStore.getLastPollMs(),
+                    lastPollResult = settingsStore.getLastPollResult(),
+                )
+            }
+        }
     }
 
     private fun manualBaseUrlOrEmpty(): String = if (config.isManualBaseUrl()) config.getApiBaseUrl() else ""
