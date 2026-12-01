@@ -163,4 +163,16 @@ class SettingsViewModelTest {
         assertEquals(1_700_000_000_000L, state.lastPollMs)
         assertEquals("fetched", state.lastPollResult)
     }
+
+    @Test
+    fun miuiOnboardingDone_defaultsFalseAndPersistsTrue() = runTest {
+        val vm = createVm()
+        advanceUntilIdle()
+        assertFalse(vm.miuiOnboardingDone.value)
+        assertFalse(settingsStore.isMiuiOnboardingDone())
+
+        vm.markMiuiOnboardingDone()
+        assertTrue(vm.miuiOnboardingDone.value)
+        assertTrue(settingsStore.isMiuiOnboardingDone())
+    }
 }

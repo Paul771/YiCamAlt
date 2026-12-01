@@ -1,13 +1,13 @@
 // FILE: SettingsViewModel.kt
-// VERSION: 0.6.0
+// VERSION: 0.7.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Settings screen view-model: view/edit runtime API base URL override, local notification preferences
-//     (global, per-camera, quiet hours) and polling status, plus debug probes.
+//     (global, per-camera, quiet hours), MIUI onboarding flag, polling status, plus debug probes.
 //   SCOPE: read/write base URL override; manage NotificationUiState (global toggle, per-camera toggles,
-//     quiet hours, WorkInfo + last poll status); run debug-only EndpointProbe, P2P check, and AlertProbe.
+//     quiet hours, WorkInfo + last poll status) and miuiOnboardingDone; run debug-only EndpointProbe, P2P check, and AlertProbe.
 //   DEPENDS: M-CONFIG (ConfigModule, SettingsStore), M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER,
 //     M-CAMERA-LIST (CameraListPort), M-PUSH (EventPollScheduler)
-//   LINKS: M-CONFIG, M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER, M-PUSH, NOTF-03, NOTF-05, T-09-05
+//   LINKS: M-CONFIG, M-HTTP, M-DEBUG-PROBE, M-P2P-NATIVE, M-MEDIA-RENDER, M-PUSH, M-ONBOARDING, NOTF-03, NOTF-05, T-09-05
 //   ROLE: UI
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -47,9 +47,10 @@ import javax.inject.Inject
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.6.0 - Phase 09-02 (NOTF-03, NOTF-05): added NotificationUiState, per-camera/quiet-hours
+//   LAST_CHANGE: v0.7.0 - Phase 09-03 (NOTF-05): added miuiOnboardingDone StateFlow and markMiuiOnboardingDone().
+//   PREV_CHANGE: v0.6.0 - Phase 09-02 (NOTF-03, NOTF-05): added NotificationUiState, per-camera/quiet-hours
 //     actions, and EventPollScheduler WorkInfo observation.
-//   PREV_CHANGE: v0.5.0 - GSD plan 05-00: debug alert probe (runAlertProbe), once per press, ignored while running.
+//   OLDER_CHANGE: v0.5.0 - GSD plan 05-00: debug alert probe (runAlertProbe), once per press, ignored while running.
 //   OLDER_CHANGE: v0.4.0 - GSD plan 02-03: debug P2P check (criterion 1/4). One line: libs, ABI, PPPP API hex,
 //     init code, TUTK libs, avc/hevc decoder names with hw/sw. Native calls run on PpppRuntime's own thread.
 //   OLDEST_CHANGE: v0.3.0 - CAM-02: saveBaseUrl stores a MANUAL server (ConfigModule.setManualBaseUrl).
@@ -135,6 +136,24 @@ class SettingsViewModel @Inject constructor(
 
     private val _probeRunning = MutableStateFlow(false)
     val probeRunning: StateFlow<Boolean> = _probeRunning.asStateFlow()
+
+    private val _miuiOnboardingDone = MutableStateFlow(settingsStore.isMiuiOnboardingDone())
+    val miuiOnboardingDone: StateFlow<Boolean> = _miuiOnboardingDone.asStateFlow()
+
+    // START_CONTRACT: markMiuiOnboardingDone
+    //   PURPOSE: Persist completion of the first-run MIUI/background permissions onboarding dialog.
+    //   INPUTS: none
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates SettingsStore.setMiuiOnboardingDone(true) and miuiOnboardingDone StateFlow
+    //   LINKS: M-ONBOARDING, NOTF-05
+    // END_CONTRACT: markMiuiOnboardingDone
+    fun markMiuiOnboardingDone() {
+        // START_BLOCK_MIUI_ONBOARDING
+        settingsStore.setMiuiOnboardingDone(true)
+        _miuiOnboardingDone.value = true
+        Timber.d("[Settings][onboarding][BLOCK_MIUI_ONBOARDING] done=true")
+        // END_BLOCK_MIUI_ONBOARDING
+    }
 
     /** Persist a manual server (blank = automatic selection); M-HTTP resolves it on the very next request. */
     fun saveBaseUrl(url: String) {

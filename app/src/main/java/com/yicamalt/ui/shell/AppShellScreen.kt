@@ -1,14 +1,15 @@
 // FILE: AppShellScreen.kt
-// VERSION: 0.5.0
+// VERSION: 0.6.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Top-level post-login shell: tab host (Cameras / Settings / Events) with session-aware header.
 //   SCOPE: renders active tab content; emits BLOCK_RENDER_SHELL / BLOCK_NAVIGATE_SCREEN markers.
 //     Tabs in order Камеры, Настройки, События (D-01; indices 0 / 1 unchanged). A camera row tap shows
 //     LiveViewScreen, a long press the debug LiveProbeScreen, in place of the tab content (bottom bar hidden) until
 //     back / tab switch / logout. On the Events tab a card tap shows ClipDialog over the list; its «Открыть запись на
-//     SD» opens LiveViewScreen of that camera with initialArchiveMs = event time (EVT-03, EVT-04).
-//   DEPENDS: M-UI-SHELL, M-CAMERA-LIST, M-UI-SETTINGS, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-EVENTS, M-AUTH (logout via caller)
-//   LINKS: M-UI-SHELL, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-EVENTS
+//     SD» opens LiveViewScreen of that camera with initialArchiveMs = event time (EVT-03, EVT-04). Shows
+//     MiuiOnboardingDialog once on first post-login entry until dismissed.
+//   DEPENDS: M-UI-SHELL, M-CAMERA-LIST, M-UI-SETTINGS, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-EVENTS, M-ONBOARDING, M-AUTH (logout via caller)
+//   LINKS: M-UI-SHELL, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-EVENTS, M-ONBOARDING, NOTF-05
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +49,8 @@ import com.yicamalt.ui.events.EventsScreen
 import com.yicamalt.ui.events.EventsViewModel
 import com.yicamalt.ui.live.LiveProbeScreen
 import com.yicamalt.ui.live.LiveViewScreen
+import com.yicamalt.ui.onboarding.MiuiOnboardingDialog
+import com.yicamalt.ui.settings.SettingsViewModel
 import timber.log.Timber
 
 // START_MODULE_MAP
@@ -55,7 +59,9 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.5.0 - GSD plan 05-05: clip dialog and SD jump. clipKey renders ClipDialog while the Events tab is
+//   LAST_CHANGE: v0.6.0 - Phase 09-03 (NOTF-05): show MiuiOnboardingDialog once on first post-login entry
+//     when !settingsVm.miuiOnboardingDone.
+//   PREV_CHANGE: v0.5.0 - GSD plan 05-05: clip dialog and SD jump. clipKey renders ClipDialog while the Events tab is
 //     shown; onOpenSd(deviceId, timeMs) clears clipKey, resolves the camera name from the EventsViewModel chips (the
 //     same cached camera list the dialog used to enable the button) and sets liveCamera + liveArchiveMs (both plain
 //     remember, never saveable). LiveViewScreen gets initialArchiveMs = liveArchiveMs; closing it clears both and the
@@ -87,6 +93,8 @@ fun AppShellScreen(
     openEventsTrigger: Int = 0,
     onLogout: () -> Unit,
 ) {
+    val settingsVm: SettingsViewModel = hiltViewModel()
+    val miuiOnboardingDone by settingsVm.miuiOnboardingDone.collectAsState()
     var selected by remember { mutableIntStateOf(0) }
     // Plain remember on purpose: the cloud uid must not be written into the saved-instance Bundle.
     var liveCamera by remember { mutableStateOf<CameraInfo?>(null) }
@@ -211,5 +219,9 @@ fun AppShellScreen(
                 }
             }
         }
+    }
+
+    if (!miuiOnboardingDone && userId.isNotBlank()) {
+        MiuiOnboardingDialog(onDismiss = { settingsVm.markMiuiOnboardingDone() })
     }
 }

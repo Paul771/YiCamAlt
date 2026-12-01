@@ -1,18 +1,26 @@
 // FILE: SettingsScreen.kt
-// VERSION: 0.5.0
+// VERSION: 0.6.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Compose settings screen: edit runtime API base URL override, configure local event
-//     notifications (global, per-camera, quiet hours, polling status), and debug probes.
-//   SCOPE: stateless rendering driven by SettingsViewModel; save + back callbacks; notification toggles
-//     & quiet-hours TimePicker dialogs; probe lines (debug builds only).
-//   DEPENDS: M-UI-SETTINGS (SettingsViewModel), M-CONFIG
-//   LINKS: M-UI-SHELL (Phase-2 nav host), NOTF-03, NOTF-05, T-09-05
+//     notifications (global, per-camera, quiet hours, polling status, MIUI guidance, API 33+ permission),
+//     and debug probes.
+//   SCOPE: stateless rendering driven by SettingsViewModel; save + back callbacks; notification toggles,
+//     POST_NOTIFICATIONS runtime request, MIUI onboarding dialog trigger & quiet-hours TimePicker dialogs;
+//     probe lines (debug builds only).
+//   DEPENDS: M-UI-SETTINGS (SettingsViewModel), M-CONFIG, M-ONBOARDING (MiuiOnboardingDialog)
+//   LINKS: M-UI-SHELL (Phase-2 nav host), M-ONBOARDING, NOTF-03, NOTF-05, T-09-05
 //   ROLE: UI
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
 package com.yicamalt.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.yicamalt.BuildConfig
+import com.yicamalt.ui.onboarding.MiuiOnboardingDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,8 +58,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.work.WorkInfo
 import java.time.Instant
@@ -65,7 +75,9 @@ import java.util.Locale
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.5.0 - Phase 09-02 (NOTF-03, NOTF-05): added «Уведомления о событиях» section with
+//   LAST_CHANGE: v0.6.0 - Phase 09-03 (NOTF-05): added API 33+ POST_NOTIFICATIONS runtime request when
+//     enabling notifications and «Фоновая работа и MIUI» button to reopen MiuiOnboardingDialog.
+//   PREV_CHANGE: v0.5.0 - Phase 09-02 (NOTF-03, NOTF-05): added «Уведомления о событиях» section with
 //     global/per-camera switches, quiet hours TimePicker dialogs, and polling status line.
 //   PREV_CHANGE: v0.4.0 - GSD plan 05-00: debug-only "Проба событий (debug)" button (AlertProbe, M-DEBUG-PROBE).
 //   OLDER_CHANGE: v0.3.0 - GSD plan 02-03: debug-only "Проверить P2P" button (M-P2P-NATIVE check line).
@@ -87,9 +99,14 @@ fun SettingsScreen(
     val alertProbeResults by viewModel.alertProbeResults.collectAsState()
     val alertProbeRunning by viewModel.alertProbeRunning.collectAsState()
     val notificationState by viewModel.notificationState.collectAsState()
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
     var text by remember { mutableStateOf(baseUrl) }
     var editingQuietStart by remember { mutableStateOf(false) }
     var editingQuietEnd by remember { mutableStateOf(false) }
+    var showMiuiDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -146,7 +163,18 @@ fun SettingsScreen(
                 Text("Уведомления о событиях")
                 Switch(
                     checked = notificationState.notificationsEnabled,
-                    onCheckedChange = { viewModel.setNotificationsEnabled(it) },
+                    onCheckedChange = { enabled ->
+                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        viewModel.setNotificationsEnabled(enabled)
+                    },
                 )
             }
             if (notificationState.cameras.isNotEmpty()) {
@@ -213,6 +241,13 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.fillMaxWidth(),
             )
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showMiuiDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Фоновая работа и MIUI")
+            }
             // END_BLOCK_NOTIFICATION_SETTINGS
             // START_BLOCK_DEBUG_PROBE_BUTTON
             if (BuildConfig.DEBUG) {
@@ -295,6 +330,14 @@ fun SettingsScreen(
             onConfirm = { hour, minute ->
                 editingQuietEnd = false
                 viewModel.setQuietEnd(hour, minute)
+            },
+        )
+    }
+    if (showMiuiDialog) {
+        MiuiOnboardingDialog(
+            onDismiss = {
+                showMiuiDialog = false
+                viewModel.markMiuiOnboardingDone()
             },
         )
     }

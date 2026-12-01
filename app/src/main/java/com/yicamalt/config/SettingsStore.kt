@@ -1,11 +1,12 @@
 // FILE: SettingsStore.kt
-// VERSION: 0.4.0
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
-//   PURPOSE: Persist user-editable runtime settings (API base URL override, notification preferences, quiet hours, poll watermark/status).
+//   PURPOSE: Persist user-editable runtime settings (API base URL override, notification preferences, quiet hours,
+//     MIUI onboarding flag, poll watermark/status).
 //   SCOPE: read/write API base URL override, manual-server flag, notification toggle, per-camera disabled set,
-//     quiet hours enabled/start/end, poll watermark & status; in-memory variant for tests.
+//     quiet hours enabled/start/end, MIUI onboarding completion flag, poll watermark & status; in-memory variant for tests.
 //   DEPENDS: none
-//   LINKS: M-CONFIG, M-PUSH, NOTF-02, NOTF-03, T-09-06
+//   LINKS: M-CONFIG, M-PUSH, M-ONBOARDING, NOTF-02, NOTF-03, NOTF-05, T-09-06
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -24,9 +25,10 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - Phase 09-02 (NOTF-03, T-09-06): added per-camera disabled set and quiet hours keys.
-//   PREV_CHANGE: v0.3.0 - Phase 09-01 (NOTF-02): added notification toggle and poll watermark/status keys.
-//   OLDER_CHANGE: v0.2.0 - CAM-02: manual-server flag (prefs key api_base_url_manual, default false).
+//   LAST_CHANGE: v0.5.0 - Phase 09-03 (NOTF-05): added isMiuiOnboardingDone / setMiuiOnboardingDone persistence.
+//   PREV_CHANGE: v0.4.0 - Phase 09-02 (NOTF-03, T-09-06): added per-camera disabled set and quiet hours keys.
+//   OLDER_CHANGE: v0.3.0 - Phase 09-01 (NOTF-02): added notification toggle and poll watermark/status keys.
+//   OLDEST_CHANGE: v0.2.0 - CAM-02: manual-server flag (prefs key api_base_url_manual, default false).
 //     true = the user typed the server in Settings; region hop and region discovery are then disabled.
 // END_CHANGE_SUMMARY
 
@@ -85,6 +87,12 @@ interface SettingsStore {
 
     /** Persist quiet hours start and end in minutes from midnight, clamped to [0, 1439]. */
     fun setQuietHours(startMin: Int, endMin: Int)
+
+    /** True when the first-run MIUI/background onboarding dialog has been completed or dismissed (default false). */
+    fun isMiuiOnboardingDone(): Boolean
+
+    /** Mark the first-run MIUI/background onboarding dialog as completed or reset it. */
+    fun setMiuiOnboardingDone(done: Boolean)
 }
 
 /** SharedPreferences-backed implementation used in production. */
@@ -161,6 +169,12 @@ class PrefsSettingsStore @Inject constructor(
             .apply()
     }
 
+    override fun isMiuiOnboardingDone(): Boolean = prefs.getBoolean(KEY_MIUI_ONBOARDING_DONE, false)
+
+    override fun setMiuiOnboardingDone(done: Boolean) {
+        prefs.edit().putBoolean(KEY_MIUI_ONBOARDING_DONE, done).apply()
+    }
+
     private companion object {
         const val KEY_API_BASE_URL = "api_base_url"
         const val KEY_API_BASE_URL_MANUAL = "api_base_url_manual"
@@ -172,6 +186,7 @@ class PrefsSettingsStore @Inject constructor(
         const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
         const val KEY_QUIET_START_MIN = "quiet_start_min"
         const val KEY_QUIET_END_MIN = "quiet_end_min"
+        const val KEY_MIUI_ONBOARDING_DONE = "miui_onboarding_done"
         const val DEFAULT_QUIET_START_MIN = 23 * 60
         const val DEFAULT_QUIET_END_MIN = 7 * 60
         const val MAX_MINUTES_OF_DAY = 1439
@@ -216,4 +231,7 @@ class InMemorySettingsStore : SettingsStore {
         this.quietStartMin = startMin.coerceIn(0, 1439)
         this.quietEndMin = endMin.coerceIn(0, 1439)
     }
+    private var miuiOnboardingDone: Boolean = false
+    override fun isMiuiOnboardingDone(): Boolean = miuiOnboardingDone
+    override fun setMiuiOnboardingDone(done: Boolean) { this.miuiOnboardingDone = done }
 }
