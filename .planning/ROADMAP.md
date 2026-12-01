@@ -59,7 +59,20 @@ Plans:
   3. Тап по уведомлению открывает приложение сразу на ленте событий
   4. Первый запуск ведёт пользователя по настройкам MIUI (автозапуск/батарея), а состояние фонового опроса видно в приложении
   5. Очистка медиа-кэша событий проверяет результат deleteRecursively() и явным логом сообщает о неудачных удалениях вместо молчаливого игнора (видно в diag-логе)
-**Plans**: TBD
+**Plans**: 4 plans
+
+Plans:
+**Wave 1**
+- [ ] 09-01-PLAN.md — Vertical tracer slice: WorkManager 2.9.1 + Hilt-Work + EventPollWorker + EventNotifier + EventDao.since + DEBT-01 (EventMediaFiles.wipeAll)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 09-02-PLAN.md — NotificationPolicy (per-camera + quiet hours), value-free deep-link (NOTF-04), and Settings UI (NOTF-03)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 09-03-PLAN.md — MIUI autostart/battery onboarding + POST_NOTIFICATIONS runtime permission (NOTF-05)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 09-04-PLAN.md — GRACE docs sync (knowledge-graph, development-plan, verification-plan, PROJECT_STATUS) + Mi 9 device verification (09-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ### Phase 10: Grid 2×2 (мультикамерный обзор)

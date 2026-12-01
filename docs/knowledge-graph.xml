@@ -229,18 +229,26 @@
       <change-summary phase="05-events-feed" plan="05-00/05-03/05-05" verification="jvm-passed">2026-11-04: implemented. MediaCryptoTest 11, EventMediaRepositoryTest 22; player in M-UI-EVENTS ClipDialog (MediaPlayer on TextureView). Device checks H-EV4, H-EV5, H-EV9 pending.</change-summary>
     </M-EVENT-PLAYBACK>
 
-    <M-PUSH NAME="PushService" TYPE="CORE_LOGIC" STATUS="planned">
-      <purpose>Manage FCM push notifications: device registration, payload handling, local notification display, deep-link navigation.</purpose>
-      <path>app/src/main/java/com/yicamalt/push/PushServiceModule.kt</path>
-      <depends>M-HTTP, M-AUTH, M-EVENT</depends>
+    <M-PUSH NAME="PushService" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Local WorkManager 2.9.1 + Hilt-Work 1.2.0 background event polling, per-camera &amp; quiet-hours policy filtering, local notification display, and value-free deep-link navigation (no FCM, never /v5/alert/push_prop).</purpose>
+      <path>app/src/main/java/com/yicamalt/push/EventPollWorker.kt</path>
+      <path>app/src/main/java/com/yicamalt/push/EventPollScheduler.kt</path>
+      <path>app/src/main/java/com/yicamalt/push/NotificationPolicy.kt</path>
+      <path>app/src/main/java/com/yicamalt/push/EventNotifier.kt</path>
+      <depends>M-AUTH, M-EVENT, M-CONFIG, M-LOCAL-DB, M-CAMERA-LIST</depends>
       <verification-ref>V-M-PUSH</verification-ref>
       <annotations>
-        <fn-registerDevice PURPOSE="Register device token with Yi Cloud and Firebase" />
-        <fn-handlePushPayload PURPOSE="Process incoming push notification data" />
-        <fn-showLocalNotification PURPOSE="Show Android notification for event alert" />
-        <fn-deepLinkFromPush PURPOSE="Navigate to event playback from push" />
-        <fn-unregisterDevice PURPOSE="Unregister from push service" />
+        <fn-doWork PURPOSE="EventPollWorker: guard session/toggle, initialize watermark, refresh AlertSyncService, filter via NotificationPolicy, notify via EventNotifier, advance watermark" />
+        <fn-ensureScheduled PURPOSE="EventPollScheduler: enqueue 15-min PeriodicWorkRequest (NetworkType.CONNECTED, KEEP)" />
+        <fn-cancel PURPOSE="EventPollScheduler: cancel WorkManager polling via PollSchedulerPort on logout" />
+        <fn-observeWorkInfo PURPOSE="EventPollScheduler: Flow of WorkInfo.State for SettingsScreen" />
+        <fn-filter PURPOSE="NotificationPolicy: filter new events by global toggle, QuietHours, and disabled camera set" />
+        <fn-isQuiet PURPOSE="QuietHours: pure minute-of-day check (same-day and overnight wrap)" />
+        <fn-notifyNewEvents PURPOSE="EventNotifier: post local notification on yicamalt_events with value-free open_tab=events PendingIntent" />
       </annotations>
+      <tests>app/src/test/java/com/yicamalt/push/EventPollWorkerTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/push/NotificationPolicyTest.kt</tests>
+      <change-summary phase="09-lokalnye-uvedomleniya-o-sobytiyah" plan="09-01/09-02" verification="jvm-passed">2026-12-01: implemented local WorkManager polling, NotificationPolicy/QuietHours, EventNotifier, and singleTop deep-link; no FCM.</change-summary>
     </M-PUSH>
 
     <M-MEDIA NAME="MediaService" TYPE="CORE_LOGIC" STATUS="planned">
@@ -395,16 +403,21 @@
       <change-summary step="5" phase="1" commit="8083399" verification="deferred">LoginScreen + LoginViewModel implemented: Compose form, LoginUiState (Idle/Loading/Success/Error), depends on LoginPort. onLoggedIn callback on Success. VM unit test written (JUnit5+coroutines-test); Compose UI test written (androidTest, deferred). No Android SDK to run yet.</change-summary>
     </M-UI-LOGIN>
 
-    <M-ONBOARDING NAME="Onboarding" TYPE="UI_COMPONENT" STATUS="planned">
-      <purpose>Initial onboarding: welcome, permissions, account setup, camera pairing instructions.</purpose>
-      <path>app/src/main/java/com/yicamalt/ui/onboarding/OnboardingScreen.kt</path>
-      <depends>M-UI-SHELL, M-AUTH</depends>
+    <M-ONBOARDING NAME="Onboarding" TYPE="UI_COMPONENT" STATUS="implemented">
+      <purpose>MIUI background-execution onboarding (autostart, battery unrestricted) and API 33+ POST_NOTIFICATIONS guidance with safe OEM intent fallbacks.</purpose>
+      <path>app/src/main/java/com/yicamalt/ui/onboarding/MiuiOnboardingDialog.kt</path>
+      <path>app/src/main/java/com/yicamalt/ui/onboarding/MiuiIntentHelper.kt</path>
+      <depends>M-UI-SHELL, M-UI-SETTINGS, M-CONFIG, M-AUTH</depends>
       <verification-ref>V-M-ONBOARDING</verification-ref>
       <annotations>
-        <fn-OnboardingScreen PURPOSE="Compose onboarding flow (pager)" />
-        <fn-PermissionRequestCard PURPOSE="Card explaining permissions" />
-        <fn-CameraPairingGuide PURPOSE="Step-by-step pairing instructions" />
+        <fn-MiuiOnboardingDialog PURPOSE="Compose AlertDialog explaining MIUI autostart, battery unrestricted mode, and POST_NOTIFICATIONS permission" />
+        <fn-isMiuiDevice PURPOSE="Case-insensitive Xiaomi manufacturer check" />
+        <fn-openAutostartSettings PURPOSE="Launch MIUI AutoStartManagementActivity with app details fallback" />
+        <fn-openBatterySettings PURPOSE="Launch ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS with app details fallback" />
+        <fn-launchWithFallback PURPOSE="Safe try/catch (ActivityNotFoundException, SecurityException) OEM intent launcher" />
       </annotations>
+      <tests>app/src/test/java/com/yicamalt/ui/onboarding/MiuiIntentHelperTest.kt</tests>
+      <change-summary phase="09-lokalnye-uvedomleniya-o-sobytiyah" plan="09-03" verification="jvm-passed">2026-12-01: implemented MiuiOnboardingDialog and MiuiIntentHelper with safe OEM fallbacks and API 33+ POST_NOTIFICATIONS prompt.</change-summary>
     </M-ONBOARDING>
 
     <!-- Layer 2: Integration -->
@@ -923,9 +936,13 @@
     <CrossLink from="M-UI-LIVE-PROBE" to="M-TUTK-LINK" relation="opens TUTK cameras through TransportLinkFactory" />
     <CrossLink from="M-EVENT-PLAYBACK" to="M-EVENT" relation="media refs: mediaFor / refreshMedia through the MediaRefSource port" />
     <CrossLink from="M-EVENT-PLAYBACK" to="M-LOCAL-DB" relation="EventDao thumb path and clip row lookup" />
-    <CrossLink from="M-PUSH" to="M-HTTP" relation="uses for FCM token registration" />
-    <CrossLink from="M-PUSH" to="M-AUTH" relation="uses for auth token" />
-    <CrossLink from="M-PUSH" to="M-EVENT" relation="uses for deep link resolution" />
+    <CrossLink from="M-PUSH" to="M-AUTH" relation="reads active session and cancels polling on AuthRepository.logout via PollSchedulerPort" />
+    <CrossLink from="M-PUSH" to="M-EVENT" relation="calls AlertSyncService.refresh() during periodic background poll" />
+    <CrossLink from="M-PUSH" to="M-CONFIG" relation="reads/writes notification toggles, quiet hours, lastNotifiedMs watermark, and poll status in SettingsStore" />
+    <CrossLink from="M-PUSH" to="M-LOCAL-DB" relation="queries EventDao.since(watermarkMs) for newly synced events" />
+    <CrossLink from="M-PUSH" to="M-UI-SHELL" relation="value-free open_tab=events PendingIntent handled by MainActivity singleTop -> AppShellScreen Events tab" />
+    <CrossLink from="M-UI-SETTINGS" to="M-PUSH" relation="toggles global/per-camera notifications, quiet hours, and observes EventPollScheduler WorkInfo" />
+    <CrossLink from="M-UI-SETTINGS" to="M-ONBOARDING" relation="opens MiuiOnboardingDialog on demand from Notifications section" />
     <CrossLink from="M-MEDIA" to="M-HTTP" relation="uses for download" />
     <CrossLink from="M-MEDIA" to="M-EVENT" relation="uses for thumbnail URLs" />
     <CrossLink from="M-UI-SHELL" to="M-AUTH" relation="reads auth state" />
@@ -954,8 +971,9 @@
     <CrossLink from="M-UI-SETTINGS" to="M-CAMERA-CMD" relation="sends config commands" />
     <CrossLink from="M-UI-LOGIN" to="M-UI-SHELL" relation="embedded in shell navigation" />
     <CrossLink from="M-UI-LOGIN" to="M-AUTH" relation="triggers login" />
-    <CrossLink from="M-ONBOARDING" to="M-UI-SHELL" relation="embedded in shell navigation" />
-    <CrossLink from="M-ONBOARDING" to="M-AUTH" relation="checks auth state" />
+    <CrossLink from="M-ONBOARDING" to="M-UI-SHELL" relation="first-run post-login MiuiOnboardingDialog shown in AppShellScreen" />
+    <CrossLink from="M-ONBOARDING" to="M-CONFIG" relation="persists miuiOnboardingDone flag in SettingsStore" />
+    <CrossLink from="M-ONBOARDING" to="M-AUTH" relation="checks signed-in userId before showing first-run dialog" />
     <CrossLink from="M-CAMERA-DISCOVERY" to="M-HTTP" relation="uses for network scan" />
     <CrossLink from="M-CAMERA-SETUP" to="M-HTTP" relation="uses for setup API" />
     <CrossLink from="M-CAMERA-SETUP" to="M-AUTH" relation="uses for auth token" />

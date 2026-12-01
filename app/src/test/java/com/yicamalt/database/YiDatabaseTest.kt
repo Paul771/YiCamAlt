@@ -11,11 +11,14 @@
 package com.yicamalt.database
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - GSD plan 05-02: schema v3 events (event_key, time_ms); feed order, thumb kept on upsert,
+//   LAST_CHANGE: v0.3.1 - Phase 09-04: add @Config(application = Application::class) so Robolectric does not
+//     boot Hilt YiCamAltApp (which eagerly touches EncryptedAuthStore / AndroidKeyStore).
+//   PREV_CHANGE: v0.3.0 - GSD plan 05-02: schema v3 events (event_key, time_ms); feed order, thumb kept on upsert,
 //     clearOlderThan, events table has no URL / key column.
 //   PREV_CHANGE: v0.2.0 - GSD plan 01-12: schema v2 (transport, shared), replaceAll scenarios.
 // END_CHANGE_SUMMARY
 
+import android.app.Application
 import com.yicamalt.test.InMemoryRoom
 import com.yicamalt.test.RedactionScanner
 import com.yicamalt.test.TraceRecorder
@@ -30,8 +33,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class YiDatabaseTest {
 
     private lateinit var db: YiDatabase

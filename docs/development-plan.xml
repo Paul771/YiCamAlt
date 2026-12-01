@@ -447,6 +447,7 @@
         <note-2>Decisions come from 05-RESEARCH.md (endpoint, parameter order, media decrypt) and the device probe 05-PROBE.md: D-PROBE-1 envelope (plural URL fields, one string each, no play_time), D-PROBE-2 ms times, D-PROBE-3 uid = camera deviceId, D-PROBE-5 / D-PROBE-6 media over https only (cleartext stays off), D-PROBE-7 link lifetime up to about a day (stale = expire + 10 s), D-PROBE-8 server retention unknown (open for device UAT 05-07).</note-2>
         <note-3>Deny list: ForbiddenEndpointsTest walks every main source literal and fails on other alert / push / VAS / order paths (v4 alert events, push properties, get_push, del_list, monitor alarm, ai alert, orderpay, vas, cloud isGive); the only allowed alert/ literal is v2/alert/list. No WorkManager, no periodic work, no open loop in the event package.</note-3>
         <note-4>Logs are value-free: counts, codes, result classes, page numbers; no uid, key, URL, host, pwd or absolute time.</note-4>
+        <note-5>2026-12-01 (GSD Phase 9, plan 09-01, DEBT-01): EventMediaFiles.wipeAll() returns Boolean (thumbsOk &amp;&amp; clipsOk) and logs [EventMedia][wipe][BLOCK_WIPE_ALL] on failure; EventCacheCleaner.wipeAll() reports files=ok|failed in [Event][wipe][BLOCK_WIPE_FILES]; verified by EventMediaFilesTest.</note-5>
       </notes>
     </M-EVENT>
 
@@ -585,40 +586,46 @@
       </notes>
     </M-EVENT-PLAYBACK>
 
-    <M-PUSH NAME="PushService" TYPE="CORE_LOGIC" LAYER="1" ORDER="8" STATUS="planned">
+    <M-PUSH NAME="PushService" TYPE="CORE_LOGIC" LAYER="1" ORDER="8" STATUS="implemented">
       <contract>
-        <purpose>Manage FCM (Firebase Cloud Messaging) push notifications: device token registration, notification handling (foreground / background / headless), deep-link to event playback, and fallback to local push channel management.</purpose>
+        <purpose>Local background event polling and notification engine via WorkManager 2.9.1 + Hilt-Work 1.2.0 (no FCM, never /v5/alert/push_prop): periodic 15-min polling of M-EVENT AlertSyncService, watermark tracking via EventDao.since(), per-camera and quiet-hours filtering (NotificationPolicy, QuietHours), local notifications with value-free deep-link to Events tab (EventNotifier), and logout cancellation.</purpose>
         <inputs>
-          <param name="deviceId" type="String" />
+          <param name="session" type="SessionSource (M-AUTH): active session required to poll" />
+          <param name="settings" type="SettingsStore (M-CONFIG): global toggle, disabled cameras, quiet hours, lastNotifiedMs watermark" />
         </inputs>
         <outputs>
-          <param name="PushState" type="PushState (registered | error)" />
+          <param name="Result" type="ListenableWorker.Result (success / retry) + lastPollMs / lastPollResult" />
+          <param name="PolicyResult" type="NotificationPolicy.PolicyResult (notifyEvents, suppressedGlobal, suppressedQuiet, suppressedCameraCount)" />
         </outputs>
         <errors>
-          <error code="PUSH_TOKEN_FAILED" />
-          <error code="PUSH_PERMISSION_DENIED" />
+          <error code="NO_SESSION" NOTE="worker returns success without polling" />
+          <error code="POST_NOTIFICATIONS_DENIED" NOTE="EventNotifier skips notify, logs value-free status" />
         </errors>
       </contract>
       <interface>
-        <export-registerDevice PURPOSE="Register device token with Yi Cloud and Firebase" />
-        <export-handlePushPayload PURPOSE="Process incoming push notification data" />
-        <export-showLocalNotification PURPOSE="Show Android notification for event alert" />
-        <export-deepLinkFromPush PURPOSE="Navigate to event playback from push deep-link" />
-        <export-unregisterDevice PURPOSE="Unregister from push service (logout)" />
+        <export-EventPollWorker PURPOSE="@HiltWorker CoroutineWorker: guards session/toggle, initializes watermark, calls AlertSyncService.refresh(), filters via NotificationPolicy, notifies via EventNotifier, advances watermark" STATUS="implemented" />
+        <export-EventPollScheduler PURPOSE="@Singleton WorkManager 15-min PeriodicWorkRequest (NetworkType.CONNECTED, KEEP), cancel() via PollSchedulerPort on logout, observeWorkInfo()" STATUS="implemented" />
+        <export-NotificationPolicy PURPOSE="Pure JVM filtering by global toggle, QuietHours, and per-camera disabled set" STATUS="implemented" />
+        <export-QuietHours PURPOSE="Pure minute-of-day arithmetic (same-day and overnight wrap)" STATUS="implemented" />
+        <export-EventNotifier PURPOSE="@Singleton NotificationCompat builder on channel yicamalt_events with value-free PendingIntent (open_tab=events)" STATUS="implemented" />
       </interface>
-      <depends>M-HTTP, M-AUTH, M-EVENT</depends>
+      <depends>M-AUTH, M-EVENT, M-CONFIG, M-LOCAL-DB, M-CAMERA-LIST</depends>
       <target>
-        <source>app/src/main/java/com/yicamalt/push/PushServiceModule.kt</source>
-        <tests>app/src/test/java/com/yicamalt/push/PushServiceModuleTest.kt</tests>
+        <source>app/src/main/java/com/yicamalt/push/EventPollWorker.kt</source>
+        <source>app/src/main/java/com/yicamalt/push/EventPollScheduler.kt</source>
+        <source>app/src/main/java/com/yicamalt/push/NotificationPolicy.kt</source>
+        <source>app/src/main/java/com/yicamalt/push/EventNotifier.kt</source>
+        <tests>app/src/test/java/com/yicamalt/push/EventPollWorkerTest.kt</tests>
+        <tests>app/src/test/java/com/yicamalt/push/NotificationPolicyTest.kt</tests>
       </target>
       <observability>
         <log-prefix>[Push]</log-prefix>
-        <critical-block>BLOCK_REGISTER_TOKEN, BLOCK_HANDLE_PAYLOAD, BLOCK_SHOW_NOTIFICATION</critical-block>
+        <critical-block>BLOCK_POLL_START, BLOCK_POLL_DONE, BLOCK_SHOW_NOTIFICATION, BLOCK_SCHEDULE</critical-block>
       </observability>
       <verification-ref>V-M-PUSH</verification-ref>
       <notes>
-        <note-1>Push payload contains: eventType (motion), deviceId, eventId, timestamp, thumbnailUrl.</note-1>
-        <note-2>Yi Cloud sends push via Firebase (FCM) — need to register FCM token with Yi Cloud API.</note-2>
+        <note-1>2026-12-01 (GSD Phase 9, plans 09-01..09-02): implemented as local WorkManager 2.9.1 + Hilt-Work 1.2.0 polling (no FCM, no Firebase, never /v5/alert/push_prop). Default WorkManagerInitializer removed in AndroidManifest; YiCamAltApp implements Configuration.Provider.</note-1>
+        <note-2>Logs are strictly value-free (counts/booleans/codes only; no deviceId, eventKey, or epoch timestamps).</note-2>
       </notes>
     </M-PUSH>
 
@@ -841,23 +848,23 @@
       <verification-ref>V-M-UI-LOGIN</verification-ref>
     </M-UI-LOGIN>
 
-    <M-ONBOARDING NAME="Onboarding" TYPE="UI_COMPONENT" LAYER="2" ORDER="7" STATUS="planned">
+    <M-ONBOARDING NAME="Onboarding" TYPE="UI_COMPONENT" LAYER="2" ORDER="7" STATUS="implemented">
       <contract>
-        <purpose>Initial onboarding flow: welcome screen, permission requests (notification, location for camera setup), account setup, first camera pairing instructions.</purpose>
+        <purpose>MIUI background-execution onboarding and API 33+ POST_NOTIFICATIONS guidance (GSD Phase 9, plan 09-03): first-run post-login dialog and on-demand Settings entry with safe OEM autostart and battery-optimization intents falling back to app details.</purpose>
       </contract>
       <interface>
-        <export-OnboardingScreen PURPOSE="Compose onboarding flow (pager)" />
-        <export-PermissionRequestCard PURPOSE="Card explaining why permissions are needed" />
-        <export-CameraPairingGuide PURPOSE="Step-by-step camera pairing instructions" />
+        <export-MiuiOnboardingDialog PURPOSE="Compose AlertDialog explaining MIUI autostart, battery unrestricted mode, and POST_NOTIFICATIONS permission" STATUS="implemented" />
+        <export-MiuiIntentHelper PURPOSE="isMiuiDevice, autostartIntent, batteryOptimizationIntent, appDetailsIntent, launchWithFallback, openAutostartSettings, openBatterySettings" STATUS="implemented" />
       </interface>
-      <depends>M-UI-SHELL, M-AUTH</depends>
+      <depends>M-UI-SHELL, M-UI-SETTINGS, M-CONFIG, M-AUTH</depends>
       <target>
-        <source>app/src/main/java/com/yicamalt/ui/onboarding/OnboardingScreen.kt</source>
-        <tests>app/src/androidTest/java/com/yicamalt/ui/onboarding/OnboardingScreenTest.kt</tests>
+        <source>app/src/main/java/com/yicamalt/ui/onboarding/MiuiOnboardingDialog.kt</source>
+        <source>app/src/main/java/com/yicamalt/ui/onboarding/MiuiIntentHelper.kt</source>
+        <tests>app/src/test/java/com/yicamalt/ui/onboarding/MiuiIntentHelperTest.kt</tests>
       </target>
       <observability>
         <log-prefix>[Onboarding]</log-prefix>
-        <critical-block>BLOCK_RENDER_ONBOARDING, BLOCK_REQUEST_PERMISSIONS, BLOCK_COMPLETE_ONBOARDING</critical-block>
+        <critical-block>BLOCK_OPEN_MIUI_SETTINGS</critical-block>
       </observability>
       <verification-ref>V-M-ONBOARDING</verification-ref>
     </M-ONBOARDING>
@@ -1823,11 +1830,11 @@
       <phase-note>2026-11-29: GSD Phase 8 (08-zapis-live-strima-v-mp4, milestone v1.1) implemented: new modules M-MEDIA-RECORD (steps: taps + Mp4Recorder + RecordingStore) and M-LIVE-RECORD (RecordingCoordinator + LiveViewModel REC wiring), REC UI in M-UI-LIVEVIEW, NalUtils.toAvcc in M-STREAM-CORE. ThreadingAddendum (Pitfall 9) added in ArchitectureNotes, binding for Phases 9-14. Flows: recording rides DF-LIVE-VIEW (tap decorators at the DefaultMediaSession call site); device verification 08-DEVICE-VERIFICATION.md.</phase-note>
     </Phase-3>
 
-    <Phase-4 name="Notifications &amp; Polish" status="pending">
-      <goal>Push notifications, media management, onboarding, and UX polish.</goal>
-      <step-1 module="M-PUSH" status="pending" verification="V-M-PUSH">Implement FCM push service</step-1>
+    <Phase-4 name="Notifications &amp; Polish" status="in-progress">
+      <goal>Local event notifications, media management, MIUI onboarding, and UX polish.</goal>
+      <step-1 module="M-PUSH" status="done" verification="V-M-PUSH" plans="09-01,09-02">Implement local WorkManager 2.9.1 + Hilt-Work 1.2.0 event polling, NotificationPolicy, QuietHours, EventNotifier, and value-free deep-link (no FCM)</step-1>
       <step-2 module="M-MEDIA" status="pending" verification="V-M-MEDIA">Implement media download and cache</step-2>
-      <step-3 module="M-ONBOARDING" status="pending" verification="V-M-ONBOARDING">Build onboarding flow</step-3>
+      <step-3 module="M-ONBOARDING" status="done" verification="V-M-ONBOARDING" plans="09-03">Build MIUI autostart/battery onboarding dialog and safe OEM intent fallback helper</step-3>
       <step-4 module="M-UI-LIVEVIEW" status="in-progress" verification="V-M-UI-LIVEVIEW">Polish live view (multi-camera, quality selector)</step-4>
       <step-5 module="M-UI-EVENTS" status="done" verification="V-M-UI-EVENTS" plans="05-04">Polish events (date filter via the day picker; paging is bounded server-side paging inside M-EVENT, no scroll-to-load)</step-5>
     </Phase-4>

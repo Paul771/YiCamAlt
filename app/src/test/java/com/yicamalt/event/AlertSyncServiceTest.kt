@@ -24,11 +24,13 @@ package com.yicamalt.event
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 05-03: prefetch / purge / wipe scenarios; service gets a fake prefetcher,
+//   LAST_CHANGE: v0.2.1 - Phase 09-04: add @Config(application = Application::class) for Robolectric isolation.
+//   PREV_CHANGE: v0.2.0 - GSD plan 05-03: prefetch / purge / wipe scenarios; service gets a fake prefetcher,
 //     EventMediaFiles over temp folders and an Unconfined application scope.
 //   PREV_CHANGE: v0.1.0 - GSD plan 05-02: created (RED first).
 // END_CHANGE_SUMMARY
 
+import android.app.Application
 import com.yicamalt.auth.AuthMethod
 import com.yicamalt.auth.AuthSession
 import com.yicamalt.auth.SessionSource
@@ -63,6 +65,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.File
@@ -119,6 +122,7 @@ internal class RecordingPrefetcher : ThumbPrefetcher {
 }
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class AlertSyncServiceTest {
 
     @get:Rule val tmp = TemporaryFolder()

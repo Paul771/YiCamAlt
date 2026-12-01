@@ -13,12 +13,12 @@
 | Параметр | Значение |
 |---|---|
 | Репозиторий | `https://github.com/Paul771/YiCamAlt`, ветка `master`, Git LFS для `_apk/`; работа фазы 7 — ветка `gsd/phase-7-fixes` |
-| Текущий статус | **GSD Phase 8 (Запись live-стрима в MP4): COMPLETE** — движок записи MP4 (Mp4Recorder v0.3.2, RecordingCoordinator v0.1.2, RecordingStore, REC UI) прошёл полную верификацию на Xiaomi Mi 9 (`feedAvcc = false` Annex-B подтверждён, HD↔SD split, 28-мин стресс-тест с 0 queue-overflow, auto-stop на close и background); JVM 1138/0 |
-| Планы GSD | Фаза 8 — `.planning/phases/08-zapis-live-strima-v-mp4/`; фаза 7 — `07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
+| Текущий статус | **GSD Phase 9 (Локальные уведомления о событиях): IN UAT** — реализованы локальный опрос WorkManager 2.9.1 + Hilt-Work 1.2.0 (`EventPollWorker`, `EventPollScheduler`, `EventNotifier`), фильтрация по камерам и тихим часам (`NotificationPolicy`, `QuietHours`), `singleTop` deep-link на вкладку События (`EXTRA_OPEN_TAB="events"`), MIUI-онбординг (`MiuiOnboardingDialog`, `MiuiIntentHelper`) и закрытие `DEBT-01` (`EventMediaFiles.wipeAll(): Boolean`); ожидает device UAT на Xiaomi Mi 9 (`09-DEVICE-VERIFICATION.md`) |
+| Планы GSD | Фаза 9 — `.planning/phases/09-lokalnye-uvedomleniya-o-sobytiyah/`; Фаза 8 — `08-zapis-live-strima-v-mp4/`; фаза 7 — `07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
 | Сборка релиза | Инструкция в `docs/RELEASE.md`. Ключ подписи хранится вне репозитория (в `%USERPROFILE%\.yicamalt\`), пароли в Git не попадают; резервная копия делается пользователем |
 | Устройство | Физический телефон Xiaomi Mi 9 по USB; эмулятор не нужен |
-| Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6); 7) REC-01/REC-02: запись live в MP4 (Phase 8) |
-| Следующий шаг | Переход к Phase 9 (Локальные уведомления о событиях: WorkManager 2.9.1 polling, per-camera настройки, MIUI-онбординг, DEBT-01) |
+| Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6); 7) REC-01/REC-02: запись live в MP4 (Phase 8); 8) `DEBT-01`: `EventMediaFiles.wipeAll()` возвращает `Boolean` с логированием сбоев (Phase 9) |
+| Следующий шаг | Выполнить Mi 9 device UAT по `.planning/phases/09-lokalnye-uvedomleniya-o-sobytiyah/09-DEVICE-VERIFICATION.md` (Drills 1–5) и закрыть Phase 9 |
 
 ### 0.11 GSD Phase 7: регрессионные исправления и релиз 1.0.2 (2026-11-15)
 
@@ -27,6 +27,16 @@
 2. **Автоматический переход к записи при выборе даты (H-R9 / SD-02):** в `ArchiveCoordinator.selectDay(day)` при выборе прошедшей даты (или сегодняшней в режиме архива) координатор автоматически выполняет `seekNow(segs.first().startMs)`, позиционируя линейку и курсор сразу на начало первого интервала записи за этот день.
 3. **Плавность архива SD (H-R10 / EVT-04):** в `VideoDecoder.kt` и `DecoderPolicy.kt` емкость очереди `QUEUE_CAPACITY` увеличена с 8 до 48 кадров (`holdCapacity` до 96). Устранены ложные переполнения очереди при UDP-всплесках чтения SD-карты, приводящие к постоянному сбросу пайплайна и показу кадров «раз в 1-3 сек».
 4. **Версия 1.0.2:** в `app/build.gradle.kts` установлены `versionCode = 10002` и `versionName = "1.0.2"`.
+
+### 0.13 GSD Phase 9 (v1.1): локальные уведомления о событиях и DEBT-01 (2026-12-01)
+
+Реализована подсистема локальных уведомлений без облачного FCM и запрещённого `/v5/alert/push_prop` (планы 09-01..09-03):
+1. **WorkManager 2.9.1 + Hilt-Work 1.2.0 (`M-PUSH`):** в `AndroidManifest.xml` отключён дефолтный `androidx.work.WorkManagerInitializer` (`tools:node="remove"`), `YiCamAltApp` реализует `Configuration.Provider` с `HiltWorkerFactory` и вызывает `eventPollScheduler.ensureScheduled()` при активной сессии и включённых уведомлениях. `EventPollWorker` запускает `AlertSyncService.refresh()`, запрашивает новые события через `EventDao.since(watermarkMs)` и обновляет `lastNotifiedMs` / `lastPollMs` / `lastPollResult`. `AuthRepository.logout()` отменяет периодическую задачу через `PollSchedulerPort`.
+2. **Политика уведомлений и тихие часы (`NotificationPolicy`, `QuietHours`):** чистый JVM-фильтр подавляет уведомления при выключенном глобальном тумблере, в окне тихих часов (включая ночной переход через полночь `start > end`, настройки `SettingsStore` зажаты в `[0, 1439]`) и для отключённых камер (`getDisabledNotificationCameras()`), при этом watermark `lastNotifiedMs` всё равно продвигается, чтобы подавленные события не всплывали позже.
+3. **Value-free deep-link (`NOTF-04`) и настройки (`SettingsScreen`):** `MainActivity` переведена на `android:launchMode="singleTop"`, обрабатывает `EXTRA_OPEN_TAB = "open_tab"` (`"events"`) в `onCreate` и `onNewIntent` (без `deviceId`/`eventKey` в `PendingIntent`), а `AppShellScreen` сбрасывает оверлеи и открывает `ShellTab.Events` только при `loggedIn == true`. В `SettingsScreen` добавлены глобальный/покамерные тумблеры, выбор тихих часов (`AlertDialog` + `TimePicker`), статус опроса `WorkInfo` и запрос `POST_NOTIFICATIONS` на API 33+.
+4. **MIUI-онбординг (`M-ONBOARDING`, `NOTF-05`):** `MiuiOnboardingDialog` показывается один раз после первого входа (`miuiOnboardingDone`) и доступен из Настроек; `MiuiIntentHelper` безопасно открывает MIUI Автозапуск и настройки оптимизации батареи с fallback на `ACTION_APPLICATION_DETAILS_SETTINGS` (`ActivityNotFoundException` / `SecurityException`).
+5. **Закрытие `DEBT-01`:** `EventMediaFiles.wipeAll()` возвращает `Boolean` (`thumbsOk && clipsOk`) и логирует `[EventMedia][wipe][BLOCK_WIPE_ALL]` при сбое удаления; `EventCacheCleaner.wipeAll()` отражает результат в `[Event][wipe][BLOCK_WIPE_FILES] files=ok|failed`.
+6. **Device UAT:** чек-лист проверок на Xiaomi Mi 9 (Drills 1–5) — `.planning/phases/09-lokalnye-uvedomleniya-o-sobytiyah/09-DEVICE-VERIFICATION.md`.
 
 ### 0.12 GSD Phase 8 (v1.1): запись live-стрима в MP4 — контракты конвейера записи (2026-11-29)
 

@@ -22,7 +22,8 @@
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.1 - Phase 5 device bug A: missing-ref path (refreshMedia, real AlertMapper with http URLs)
+//   LAST_CHANGE: v0.1.2 - Phase 09-04: add @Config(application = Application::class) for Robolectric isolation.
+//   PREV_CHANGE: v0.1.1 - Phase 5 device bug A: missing-ref path (refreshMedia, real AlertMapper with http URLs)
 //     covered; it plays and every media GET is https, so the cleartext hypothesis is excluded. The real cause was
 //     the media client (dead pooled connection, PlainMediaFetcherTest).
 //   PREV_CHANGE: v0.1.0 - Phase 5 device bug: the clip dialog failed with IllegalStateException before any request
@@ -31,6 +32,7 @@
 // END_CHANGE_SUMMARY
 package com.yicamalt.ui.events
 
+import android.app.Application
 import com.yicamalt.auth.AuthMethod
 import com.yicamalt.auth.AuthSession
 import com.yicamalt.camera.CameraInfo
@@ -83,6 +85,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -100,6 +103,7 @@ private class FlowCameras : CameraListPort {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
 class EventClipFlowTest {
 
     @get:Rule val tmp = TemporaryFolder()
