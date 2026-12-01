@@ -1,5 +1,5 @@
 // FILE: AuthRepository.kt
-// VERSION: 0.7.0
+// VERSION: 0.7.1
 // START_MODULE_CONTRACT
 //   PURPOSE: Yi Cloud authentication: login, refresh, logout, session access; implements AuthProvider for M-HTTP.
 //   SCOPE: validate credentials, exchange for tokens, persist via AuthStore, refresh on expiry; emit trace markers.
@@ -29,12 +29,14 @@ import javax.inject.Singleton
 //   LoginPort - thin login contract consumed by M-UI-LOGIN.
 //   SessionSource - read-only session access for request signing.
 //   LogoutCleanup - port: wipe signed-out local data (camera cache, P2P credentials) synchronously on logout.
+//   PollSchedulerPort - port: cancel background event polling synchronously on logout.
 //   NoRegionSelector - default RegionSelector: no region, so no hop and no discovery.
 //   ACCOUNT_NOT_FOUND_CODE / MAX_LOGIN_ATTEMPTS / MAX_DISCOVERY_CALLS - login region constants.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.7.0 - SEC-04 fail-closed logout: logout() runs LogoutCleanup synchronously (camera cache +
+//   LAST_CHANGE: v0.7.1 - Phase 09-01 (T-09-02): logout() cancels background polling via PollSchedulerPort.
+//   PREV_CHANGE: v0.7.0 - SEC-04 fail-closed logout: logout() runs LogoutCleanup synchronously (camera cache +
 //     P2P credential store) after clearing the session, so no UI scope or cancelled coroutine can skip it.
 //     The cleanup comes through a Provider (CameraRegistry depends on SessionSource = this class).
 //   PREV_CHANGE: v0.6.0 - CAM-02: login region fallback on code 20253 (BLOCK_REGION_FALLBACK) and region
@@ -108,6 +110,16 @@ internal object NoLogoutCleanup : LogoutCleanup {
     override fun clearSignedOutData() = Unit
 }
 
+/** Port for cancelling background event polling on logout (implemented by M-PUSH). */
+interface PollSchedulerPort {
+    fun cancel()
+}
+
+/** Default no-op scheduler port for unit tests without WorkManager. */
+internal object NoPollSchedulerPort : PollSchedulerPort {
+    override fun cancel() = Unit
+}
+
 /** Login code: the account does not exist on this gateway (the only code that makes login hop). */
 internal const val ACCOUNT_NOT_FOUND_CODE = "20253"
 
@@ -133,6 +145,7 @@ class AuthRepository @Inject constructor(
     private val regions: RegionSelector = NoRegionSelector,
     private val devices: DeviceListCheckPort = NoDeviceListCheck,
     private val logoutCleanup: Provider<LogoutCleanup> = Provider { NoLogoutCleanup },
+    private val pollScheduler: Provider<PollSchedulerPort> = Provider { NoPollSchedulerPort },
 ) : AuthProvider, LoginPort, SessionSource {
 
     @Volatile private var sessionRef: AuthSession? = store.getSession()
@@ -389,6 +402,7 @@ class AuthRepository @Inject constructor(
         // session is still gone and the start-up purge (CameraRegistry.purgeIfSignedOut) wipes later.
         try {
             logoutCleanup.get().clearSignedOutData()
+            pollScheduler.get().cancel()
             AuthLog.d("[Auth][logout][BLOCK_LOGOUT_CLEANUP] cleared=true")
         } catch (e: RuntimeException) {
             AuthLog.d("[Auth][logout][BLOCK_LOGOUT_CLEANUP] code=LOGOUT_CLEANUP_FAILED type=${e.javaClass.simpleName}")

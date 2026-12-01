@@ -53,6 +53,9 @@ class FakeEventDao : EventDao() {
     override fun timesSince(fromMs: Long): List<Long> =
         rows.value.values.map { it.timeMs }.filter { it >= fromMs }.sortedDescending()
 
+    override fun since(sinceMs: Long): List<EventEntity> =
+        rows.value.values.filter { it.timeMs > sinceMs }.sortedBy { it.timeMs }
+
     override fun newestTime(): Long? = rows.value.values.maxOfOrNull { it.timeMs }
 
     override fun getByKey(key: String): EventEntity? = rows.value[key]

@@ -1,12 +1,12 @@
 // FILE: EventDao.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Room DAO for the v3 alert cache (feed window reads, upsert that keeps thumbnails, purge, wipe).
 //   SCOPE: upsertAll (BLOCK_DB_WRITE, keeps an existing thumb_path), observeFeed / feed (window, newest first),
-//     timesSince (calendar marks), newestTime, getByKey, setThumb, missingThumbsSince, thumbPathsOlderThan,
-//     clearOlderThan, count, deleteAll.
+//     timesSince (calendar marks), since (incremental poll watermark), newestTime, getByKey, setThumb,
+//     missingThumbsSince, thumbPathsOlderThan, clearOlderThan, count, deleteAll.
 //   DEPENDS: M-LOCAL-DB (EventEntity)
-//   LINKS: M-EVENT, M-UI-EVENTS, EVT-05
+//   LINKS: M-EVENT, M-UI-EVENTS, M-PUSH, EVT-05, NOTF-02
 //   ROLE: DATA
 //   MAP_MODE: LOCALS
 // END_MODULE_CONTRACT
@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.Flow
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 05-02: v3 schema (event_key, time_ms). Feed window queries, Flow feed,
+//   LAST_CHANGE: v0.3.0 - Phase 09-01 (NOTF-02): added since(sinceMs) query for EventPollWorker watermark polling.
+//   PREV_CHANGE: v0.2.0 - GSD plan 05-02: v3 schema (event_key, time_ms). Feed window queries, Flow feed,
 //     calendar times, thumbnail bookkeeping, upsert that preserves thumb_path. The device-only queries
 //     (getByDevice, getByDeviceInWindow, countByDevice, insertEvent) had no caller after 05-01 and are gone.
 //   PREV_CHANGE: v0.1.1 - BLOCK_DB_WRITE made non-identifying (no event or device id in the log).
@@ -47,6 +48,9 @@ abstract class EventDao {
 
     @Query("SELECT time_ms FROM events WHERE time_ms >= :fromMs ORDER BY time_ms DESC")
     abstract fun timesSince(fromMs: Long): List<Long>
+
+    @Query("SELECT * FROM events WHERE time_ms > :sinceMs ORDER BY time_ms ASC")
+    abstract fun since(sinceMs: Long): List<EventEntity>
 
     @Query("SELECT MAX(time_ms) FROM events")
     abstract fun newestTime(): Long?

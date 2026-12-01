@@ -1,11 +1,11 @@
 // FILE: YiCamAltApp.kt
-// VERSION: 0.2.0
+// VERSION: 0.4.0
 // START_MODULE_CONTRACT
-//   PURPOSE: Application entry point that initializes Hilt DI graph and Timber logging.
-//   SCOPE: Hilt bootstrapping, Timber plant (debug only), internal-only rotating diagnostic log,
-//     purge of legacy auth_log.txt copies, global config init.
-//   DEPENDS: M-CONFIG
-//   LINKS: M-CONFIG
+//   PURPOSE: Application entry point that initializes Hilt DI graph, WorkManager HiltWorkerFactory, and Timber logging.
+//   SCOPE: Hilt bootstrapping, Configuration.Provider for WorkManager 2.9.1, background poll scheduling,
+//     Timber plant, internal-only rotating diagnostic log, purge of legacy auth_log.txt copies.
+//   DEPENDS: M-CONFIG, M-AUTH, M-PUSH
+//   LINKS: M-CONFIG, M-PUSH, NOTF-02
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -13,6 +13,11 @@ package com.yicamalt
 
 import android.app.Application
 import android.util.Log
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import com.yicamalt.auth.SessionSource
+import com.yicamalt.config.SettingsStore
+import com.yicamalt.push.EventPollScheduler
 import dagger.hilt.android.HiltAndroidApp
 import timber.log.Timber
 import java.io.File
@@ -21,15 +26,18 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.inject.Inject
 
 // START_MODULE_MAP
-//   YiCamAltApp - Hilt-annotated Application; plants Timber debug tree + internal file logger (debug only).
+//   YiCamAltApp - Hilt-annotated Application implementing Configuration.Provider; plants Timber & schedules poll.
 //   DiagnosticLog - internal diag file resolution (filesDir/diag_log.txt) + legacy auth_log.txt purge.
 //   FileLogTree - Timber tree appending log lines to a file, rotating to <file>.1 past maxBytes.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - plant redacted DebugTree unconditionally to allow release device diagnostics via logcat.
+//   LAST_CHANGE: v0.4.0 - Phase 09-01 (NOTF-02): implement Configuration.Provider with HiltWorkerFactory and
+//     schedule EventPollScheduler after super.onCreate() when signed in and notifications enabled.
+//   PREV_CHANGE: v0.3.0 - plant redacted DebugTree unconditionally to allow release device diagnostics via logcat.
 //   PREVIOUS: v0.2.0 - SEC-02: diagnostic log is internal-only (filesDir/diag_log.txt, 1 MiB
 //     rotation); external auth_log.txt planting removed and legacy copies purged on start.
 //     Pull with: adb exec-out run-as com.yicamalt cat files/diag_log.txt
@@ -38,7 +46,18 @@ import java.util.Locale
 // END_CHANGE_SUMMARY
 
 @HiltAndroidApp
-class YiCamAltApp : Application() {
+class YiCamAltApp : Application(), Configuration.Provider {
+
+    @Inject lateinit var workerFactory: HiltWorkerFactory
+    @Inject lateinit var eventPollScheduler: EventPollScheduler
+    @Inject lateinit var sessionSource: SessionSource
+    @Inject lateinit var settingsStore: SettingsStore
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
+
     override fun onCreate() {
         super.onCreate()
         // START_BLOCK_INIT_APP
@@ -52,6 +71,9 @@ class YiCamAltApp : Application() {
             Timber.plant(FileLogTree(DiagnosticLog.internalFile(filesDir)))
             val purged = DiagnosticLog.purgeLegacy(filesDir, getExternalFilesDir(null))
             Timber.d("[App][init][BLOCK_INIT_APP] diagLog=internal legacyPurged=$purged")
+        }
+        if (sessionSource.currentSession() != null && settingsStore.isNotificationsEnabled()) {
+            eventPollScheduler.ensureScheduled()
         }
         // END_BLOCK_INIT_APP
     }

@@ -1,5 +1,5 @@
 // FILE: EventCacheCleaner.kt
-// VERSION: 0.3.0
+// VERSION: 0.3.1
 // START_MODULE_CONTRACT
 //   PURPOSE: Wipe of the local alert cache: Room event rows, the event app_meta keys, the in-memory media
 //     refs and the preview / clip files (logout, EVT-05); write guard so a sync or media write started before a
@@ -26,7 +26,9 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - GSD plan 05-03: BLOCK_WIPE_FILES deletes event_thumbs / event_clips and clears the
+//   LAST_CHANGE: v0.3.1 - Phase 09-01 (DEBT-01): BLOCK_WIPE_FILES checks boolean return of files.wipeAll()
+//     and logs files=failed when deletion did not complete cleanly.
+//   PREV_CHANGE: v0.3.0 - GSD plan 05-03: BLOCK_WIPE_FILES deletes event_thumbs / event_clips and clears the
 //     media refs again; rows and files are wiped independently (runCatching), a Room error is rethrown after.
 //   PREV_CHANGE: v0.2.0 - GSD plan 05-02: MediaRefStore cleared on wipe; generation + writeIfCurrent (logout race).
 //   PREV_CHANGE: v0.1.0 - GSD plan 05-02: created; called synchronously from CameraRegistry's logout wipe.
@@ -85,13 +87,14 @@ class EventCacheCleaner @Inject constructor(
             }
         }
         // START_BLOCK_WIPE_FILES
-        val filesWiped = runCatching {
-            files.wipeAll()
+        val filesOk = runCatching {
+            val ok = files.wipeAll()
             media.clear()
-        }
+            ok
+        }.getOrElse { false }
         Timber.d(
             "[Event][wipe][BLOCK_WIPE_FILES] rows=%s files=%s",
-            if (rows.isSuccess) "ok" else "failed", if (filesWiped.isSuccess) "ok" else "failed",
+            if (rows.isSuccess) "ok" else "failed", if (filesOk) "ok" else "failed",
         )
         // END_BLOCK_WIPE_FILES
         rows.getOrThrow()

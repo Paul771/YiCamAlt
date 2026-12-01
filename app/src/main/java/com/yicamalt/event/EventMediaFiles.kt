@@ -1,16 +1,17 @@
 // FILE: EventMediaFiles.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
-//   PURPOSE: File layout of event previews and clips: hashed names, atomic writes, purge, clip LRU, wipe.
+//   PURPOSE: File layout of event previews and clips: hashed names, atomic writes, purge, clip LRU, verified wipe.
 //   SCOPE: EventMediaFiles - previews in filesDir/event_thumbs/<yyyyMMdd>/<hash>.jpg (relative path stored in
-//     Room), clips in cacheDir/event_clips/<hash>.mp4 (LRU about 50 MB).
+//     Room), clips in cacheDir/event_clips/<hash>.mp4 (LRU about 50 MB); wipeAll returns Boolean.
 //   DEPENDS: none
-//   LINKS: M-EVENT-PLAYBACK, V-M-EVENT-PLAYBACK, EVT-03, EVT-05
+//   LINKS: M-EVENT-PLAYBACK, V-M-EVENT-PLAYBACK, EVT-03, EVT-05, DEBT-01
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
 package com.yicamalt.event
 
+import timber.log.Timber
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -21,12 +22,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 // START_MODULE_MAP
-//   EventMediaFiles - thumbRelPath, thumbFile, clipFile, writeAtomic, purgeThumbsOlderThan, trimClips, wipeAll.
+//   EventMediaFiles - thumbRelPath, thumbFile, clipFile, writeAtomic, purgeThumbsOlderThan, trimClips, wipeAll (Boolean).
 //   EventMediaFiles.CLIP_CACHE_MAX_BYTES - clip LRU budget (50 MB).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 05-03: created. Names are SHA-256(event key), first 32 hex chars: no id, uid
+//   LAST_CHANGE: v0.2.0 - Phase 09-01 (DEBT-01): wipeAll() returns Boolean validating both thumbsRoot and
+//     clipsRoot deleteRecursively() calls, logging [EventMedia][wipe][BLOCK_WIPE_ALL] on failure.
+//   PREV_CHANGE: v0.1.0 - GSD plan 05-03: created. Names are SHA-256(event key), first 32 hex chars: no id, uid
 //     or URL in any path. Writes go to a .tmp sibling and are moved into place.
 //   HAZARD: thumbFile only resolves paths inside event_thumbs (the relative path comes from Room).
 // END_CHANGE_SUMMARY
@@ -129,10 +132,22 @@ class EventMediaFiles(
         // END_BLOCK_TRIM_CLIPS
     }
 
-    /** Delete every preview and clip file (logout). */
-    fun wipeAll() {
-        thumbsRoot.deleteRecursively()
-        clipsRoot.deleteRecursively()
+    // START_CONTRACT: wipeAll
+    //   PURPOSE: Delete every preview and clip file (logout) and report whether both directories deleted cleanly.
+    //   INPUTS: { none }
+    //   OUTPUTS: { Boolean - true when both thumbsRoot and clipsRoot deleted cleanly }
+    //   SIDE_EFFECTS: recursive file deletes; logs [EventMedia][wipe][BLOCK_WIPE_ALL] on failure
+    //   LINKS: DEBT-01, EventCacheCleaner.wipeAll
+    // END_CONTRACT: wipeAll
+    fun wipeAll(): Boolean {
+        // START_BLOCK_WIPE_ALL
+        val thumbsOk = thumbsRoot.deleteRecursively()
+        val clipsOk = clipsRoot.deleteRecursively()
+        if (!thumbsOk || !clipsOk) {
+            Timber.w("[EventMedia][wipe][BLOCK_WIPE_ALL] wiped=false thumbsOk=%s clipsOk=%s", thumbsOk, clipsOk)
+        }
+        return thumbsOk && clipsOk
+        // END_BLOCK_WIPE_ALL
     }
 
     companion object {

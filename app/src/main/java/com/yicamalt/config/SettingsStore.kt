@@ -1,10 +1,11 @@
 // FILE: SettingsStore.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
-//   PURPOSE: Persist user-editable runtime settings (API base URL override) so the app can point at a real Yi Cloud endpoint.
-//   SCOPE: read/write an optional API base URL override and the manual-server flag; in-memory variant for tests.
+//   PURPOSE: Persist user-editable runtime settings (API base URL override, notification preferences, poll watermark/status).
+//   SCOPE: read/write API base URL override, manual-server flag, notification toggle, poll watermark & status;
+//     in-memory variant for tests.
 //   DEPENDS: none
-//   LINKS: M-CONFIG
+//   LINKS: M-CONFIG, M-PUSH, NOTF-02
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -17,13 +18,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // START_MODULE_MAP
-//   SettingsStore - persisted runtime settings (API base URL override, manual-server flag).
+//   SettingsStore - persisted runtime settings (API base URL override, manual-server flag, notifications & poll status).
 //   PrefsSettingsStore - SharedPreferences-backed implementation.
 //   InMemorySettingsStore - test-only in-memory implementation.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - CAM-02: manual-server flag (prefs key api_base_url_manual, default false).
+//   LAST_CHANGE: v0.3.0 - Phase 09-01 (NOTF-02): added notification toggle and poll watermark/status keys.
+//   PREV_CHANGE: v0.2.0 - CAM-02: manual-server flag (prefs key api_base_url_manual, default false).
 //     true = the user typed the server in Settings; region hop and region discovery are then disabled.
 // END_CHANGE_SUMMARY
 
@@ -40,6 +42,27 @@ interface SettingsStore {
 
     /** Mark the override as user-typed (true) or automatic (false). */
     fun setManualBaseUrl(manual: Boolean)
+
+    /** True when local event notifications are enabled (default true). */
+    fun isNotificationsEnabled(): Boolean
+
+    /** Enable or disable local event notifications. */
+    fun setNotificationsEnabled(enabled: Boolean)
+
+    /** Timestamp (epoch ms) of the last notified event watermark, or null if not initialized yet. */
+    fun getLastNotifiedMs(): Long?
+
+    /** Persist the last notified event watermark (epoch ms). */
+    fun setLastNotifiedMs(ms: Long)
+
+    /** Timestamp (epoch ms) of the last background poll attempt, or null if never polled. */
+    fun getLastPollMs(): Long?
+
+    /** Result code of the last background poll attempt, or null if never polled. */
+    fun getLastPollResult(): String?
+
+    /** Persist the timestamp (epoch ms) and result code of the last background poll attempt. */
+    fun setLastPollStatus(ms: Long, result: String)
 }
 
 /** SharedPreferences-backed implementation used in production. */
@@ -63,9 +86,38 @@ class PrefsSettingsStore @Inject constructor(
         prefs.edit().putBoolean(KEY_API_BASE_URL_MANUAL, manual).apply()
     }
 
+    override fun isNotificationsEnabled(): Boolean = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+
+    override fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
+    }
+
+    override fun getLastNotifiedMs(): Long? =
+        if (prefs.contains(KEY_LAST_NOTIFIED_MS)) prefs.getLong(KEY_LAST_NOTIFIED_MS, 0L) else null
+
+    override fun setLastNotifiedMs(ms: Long) {
+        prefs.edit().putLong(KEY_LAST_NOTIFIED_MS, ms).apply()
+    }
+
+    override fun getLastPollMs(): Long? =
+        if (prefs.contains(KEY_LAST_POLL_MS)) prefs.getLong(KEY_LAST_POLL_MS, 0L) else null
+
+    override fun getLastPollResult(): String? = prefs.getString(KEY_LAST_POLL_RESULT, null)
+
+    override fun setLastPollStatus(ms: Long, result: String) {
+        prefs.edit()
+            .putLong(KEY_LAST_POLL_MS, ms)
+            .putString(KEY_LAST_POLL_RESULT, result)
+            .apply()
+    }
+
     private companion object {
         const val KEY_API_BASE_URL = "api_base_url"
         const val KEY_API_BASE_URL_MANUAL = "api_base_url_manual"
+        const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        const val KEY_LAST_NOTIFIED_MS = "last_notified_ms"
+        const val KEY_LAST_POLL_MS = "last_poll_ms"
+        const val KEY_LAST_POLL_RESULT = "last_poll_result"
     }
 }
 
@@ -77,4 +129,18 @@ class InMemorySettingsStore : SettingsStore {
     private var manual: Boolean = false
     override fun isManualBaseUrl(): Boolean = manual
     override fun setManualBaseUrl(manual: Boolean) { this.manual = manual }
+    private var notificationsEnabled: Boolean = true
+    override fun isNotificationsEnabled(): Boolean = notificationsEnabled
+    override fun setNotificationsEnabled(enabled: Boolean) { this.notificationsEnabled = enabled }
+    private var lastNotifiedMs: Long? = null
+    override fun getLastNotifiedMs(): Long? = lastNotifiedMs
+    override fun setLastNotifiedMs(ms: Long) { this.lastNotifiedMs = ms }
+    private var lastPollMs: Long? = null
+    private var lastPollResult: String? = null
+    override fun getLastPollMs(): Long? = lastPollMs
+    override fun getLastPollResult(): String? = lastPollResult
+    override fun setLastPollStatus(ms: Long, result: String) {
+        this.lastPollMs = ms
+        this.lastPollResult = result
+    }
 }
