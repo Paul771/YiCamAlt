@@ -145,6 +145,8 @@
     <row-M-MEDIA-RENDER success="4" failure="3" deterministic="5" trace="3" integration="0" semantic="0" autonomy="conditional" STATUS="in-progress" />
     <row-M-UI-LIVE-PROBE success="5" failure="5" deterministic="9" trace="1" integration="0" semantic="0" autonomy="conditional" STATUS="in-progress" />
     <row-M-TUTK-LINK success="6" failure="5" deterministic="7" trace="4" integration="0" semantic="0" autonomy="conditional" STATUS="in-progress" />
+    <row-M-GRID-SESSION success="8" failure="4" deterministic="12" trace="6" integration="0" semantic="0" autonomy="conditional" STATUS="passed" />
+    <row-M-UI-GRID success="5" failure="1" deterministic="6" trace="5" integration="1" semantic="0" autonomy="ready" STATUS="passed" />
   </VerificationMatrix>
 
   <ModuleVerification>
@@ -1733,6 +1735,62 @@
       <phase-follow-up>None — Phase 8 device verification complete.</phase-follow-up>
       <autonomy-score commands="fast" scenarios="both" markers="observable" followup="none" rating="ready" />
     </V-M-LIVE-RECORD>
+
+    <V-M-GRID MODULE="M-GRID-SESSION" PRIORITY="high" STATUS="passed">
+      <test-files>
+        <file>app/src/test/java/com/yicamalt/media/DeviceCapsProbeTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/grid/GridCoordinatorTest.kt</file>
+      </test-files>
+      <module-checks>
+        <check-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.media.DeviceCapsProbeTest" --tests "com.yicamalt.grid.GridCoordinatorTest"</check-1>
+        <check-2>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleDebug</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success" evidence-type="unit" status="passed">DeviceCapsProbeTest (5 cases): clamps maxTiles to 1..4, sets forceSd=true when maxTiles >= 2, falls back to maxTiles=2 forceSd=true on null/&lt;=0/exception, emits BLOCK_PROBE_CAPS without secrets</scenario-1>
+        <scenario-2 kind="success" evidence-type="unit" status="passed">GridCoordinatorTest (7 cases): opens up to maxTiles concurrent LiveSessionSupervisor slots with SD quality forcing, enforces single-active-audio mutex (releasing prior LiveAudioOutput), isolates per-tile DecoderStatus.Failed, handles onStop/onStart lifecycle, drains links in prepareHandoff(), survives 20x start/stop soak test, and passes RedactionScanner</scenario-2>
+        <scenario-3 kind="device" evidence-type="trace" status="pending">Mi 9 concurrent-session / VPU spike (10-DEVICE-VERIFICATION.md): observe BLOCK_PROBE_CAPS on Snapdragon 855, 2+ concurrent TNP+TUTK streams without CODE_KICK_MAX_SESSION (-3101) or VPU DecoderStatus.Failed, and clean fullscreen handoff without ALREADY_OPEN</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Grid][caps][BLOCK_PROBE_CAPS]</marker-1>
+        <marker-2>[Grid][open][BLOCK_GRID_OPEN] / [Grid][audio][BLOCK_GRID_AUDIO] / [Grid][handoff][BLOCK_HANDOFF_DRAIN]</marker-2>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>RedactionScanner passes on all emitted [Grid] logs (no deviceId or LIVE_SECRETS)</assertion-1>
+        <assertion-2>At most one LiveAudioOutput is active across all grid slots at any point</assertion-2>
+      </required-trace-assertions>
+      <gate-evidence>
+        <evidence-1>2026-12-02 plan 10-01: DeviceCapsProbeTest (5/5) + GridCoordinatorTest (7/7) green; assembleDebug green</evidence-1>
+      </gate-evidence>
+      <phase-follow-up>Execute Mi 9 concurrent-session / VPU spike in 10-DEVICE-VERIFICATION.md (plan 10-03 Task 2)</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="conditional" />
+    </V-M-GRID>
+
+    <V-M-UI-GRID MODULE="M-UI-GRID" PRIORITY="high" STATUS="passed">
+      <test-files>
+        <file>app/src/test/java/com/yicamalt/ui/grid/GridViewModelTest.kt</file>
+      </test-files>
+      <module-checks>
+        <check-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.ui.grid.GridViewModelTest"</check-1>
+        <check-2>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleDebug</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success" evidence-type="unit" status="passed">DEBT-02 RobolectricTestRunner suite (GridViewModelTest, 6 cases): 4-tile open with SD banner, maxTiles=2 tile-count banner, single-active-audio toggle, onStop/onStart lifecycle, onTileTap prepareHandoff() link drain + onReady callback, and zero secret/deviceId leaks in GridUiState.toString() and Timber logs</scenario-1>
+        <scenario-2 kind="device" evidence-type="trace" status="pending">Mi 9 UAT (10-DEVICE-VERIFICATION.md): TopAppBar Grid button opens 2x2 grid muted by default, audio switch mutes prior tile, degradation banner visible when applicable, tap tile opens LiveViewScreen cleanly and Back returns to Cameras tab</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[GridUI][vm][BLOCK_OPEN_GRID] / [GridUI][vm][BLOCK_HANDOFF_TAP]</marker-1>
+        <marker-2>[GridUI][screen][BLOCK_RENDER_GRID] / [GridUI][screen][BLOCK_LIFECYCLE]</marker-2>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>GridUiState.toString() and GridTileUi.toString() never expose deviceId</assertion-1>
+        <assertion-2>AppShellScreen uses plain remember for showGrid (never rememberSaveable)</assertion-2>
+      </required-trace-assertions>
+      <gate-evidence>
+        <evidence-1>2026-12-02 plan 10-02: GridViewModelTest (6/6 Robolectric) green; assembleDebug green</evidence-1>
+      </gate-evidence>
+      <phase-follow-up>Execute Mi 9 Grid UAT in 10-DEVICE-VERIFICATION.md (plan 10-03 Task 2)</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="ready" />
+    </V-M-UI-GRID>
   </ModuleVerification>
 
   <AutonomyReadiness>
@@ -1767,6 +1825,8 @@
     <module id="M-CAMERA-SETUP" rating="conditional" reason="pairing protocol shape needs capture confirmation" />
     <module id="M-MEDIA-RECORD" rating="ready" reason="MediaMuxer / MediaStore runtime behavior device-verified on Mi 9 in plan 08-05 (Annex-B feedAvcc=false confirmed, 28m09s stress test 0 queue-overflow)" />
     <module id="M-LIVE-RECORD" rating="ready" reason="REC end-to-end lifecycle, HD↔SD self-split, and D-03/D-04 auto-stop drills device-verified on Mi 9 in plan 08-05" />
+    <module id="M-GRID-SESSION" rating="conditional" reason="JVM unit and soak tests passed (12/12); Mi 9 concurrent TNP+TUTK and Snapdragon 855 VPU spike tracked in 10-DEVICE-VERIFICATION.md" />
+    <module id="M-UI-GRID" rating="ready" reason="DEBT-02 Robolectric GridViewModelTest passed (6/6); Mi 9 UAT tracked in 10-DEVICE-VERIFICATION.md" />
     <global-gate>Autonomous multi-agent execution is allowed once: (1) TestInfrastructure harnesses exist and compile, (2) all "ready" modules pass module-local checks, (3) every "conditional" module has its stop-conditions implemented and a captured sample on disk referenced in docs. Until then, run $grace-execute (sequential) only.</global-gate>
   </AutonomyReadiness>
 

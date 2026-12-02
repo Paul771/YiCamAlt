@@ -1668,6 +1668,89 @@
       </notes>
     </M-LIVE-RECORD>
 
+    <M-GRID-SESSION NAME="GridCoordinator" TYPE="CORE_LOGIC" LAYER="1" ORDER="24" STATUS="implemented">
+      <contract>
+        <purpose>Probe hardware H.264 decoder concurrency (DeviceCapsProbe) and coordinate up to 4 concurrent LiveSessionSupervisor grid tiles with SD quality forcing, single-active-audio mutex, per-tile decoder failure isolation, background lifecycle, and clean fullscreen handoff drain (GSD Phase 10, GRID-01/GRID-02).</purpose>
+        <inputs>
+          <param name="cameras" type="List&lt;CameraInfo&gt; (M-CAMERA-LIST)" />
+          <param name="codecCapsSource" type="CodecCapsSource (MediaCodecList.getCapabilitiesForType.maxSupportedInstances)" />
+        </inputs>
+        <outputs>
+          <param name="slots" type="StateFlow&lt;List&lt;GridSlotSnapshot&gt;&gt; (value-free, never carries deviceId)" />
+          <param name="caps" type="StateFlow&lt;GridCaps?&gt; (maxTiles 1..4, forceSd, reason)" />
+        </outputs>
+        <errors>
+          <error code="DECODER_FAILED" />
+          <error code="CODE_KICK_MAX_SESSION" />
+        </errors>
+      </contract>
+      <interface>
+        <type-GridCaps PURPOSE="maxTiles (1..4), forceSd (true when >= 2 tiles), reason (value-free policy tag)" STATUS="implemented" />
+        <export-CodecCapsSource PURPOSE="Port returning hardware maxSupportedInstances for a mime type (null on failure/unknown)" STATUS="implemented" />
+        <export-AndroidCodecCapsSource PURPOSE="MediaCodecList(REGULAR_CODECS) implementation with API 29+ isHardwareAccelerated check and software fallback to 1" STATUS="implemented" />
+        <export-DeviceCapsProbe PURPOSE="Maps CodecCapsSource output to GridCaps with fallback=2 on null/&lt;=0 and cap at 4 (BLOCK_PROBE_CAPS)" STATUS="implemented" />
+        <export-DeviceCapsModule PURPOSE="Hilt @Binds @Singleton CodecCapsSource -&gt; AndroidCodecCapsSource" STATUS="implemented" />
+        <type-GridTileSlotState PURPOSE="Normalized per-tile state: IDLE | CONNECTING | STREAMING | WAITING | OFFLINE | AUTH_FAILED | KICKED | EXHAUSTED | STOPPED | DECODER_FAILED" STATUS="implemented" />
+        <type-GridSlotSnapshot PURPOSE="Value-free immutable snapshot of one grid tile (never carries deviceId)" STATUS="implemented" />
+        <export-GridCoordinator PURPOSE="Multi-slot coordinator: open(cameras, scope), closeAll(reason), retryTile(slotIndex), attachSurface/detachSurface, toggleAudio(slotIndex) single-active-audio mutex, onStop()/onStart(), prepareHandoff(slotIndex, timeoutMs) terminal LinkState drain. Thread ownership: state mutations on coordinator scope, per-tile VideoDecoder on its own media-decoder HandlerThread, at most one AacDecoder on media-audio HandlerThread, P2P open/close on env.io." STATUS="implemented" />
+      </interface>
+      <depends>M-LIVE-SESSION, M-MEDIA-RENDER, M-MEDIA-AUDIO, M-P2P-CREDS, M-STREAM-CORE</depends>
+      <target>
+        <source>app/src/main/java/com/yicamalt/media/DeviceCapsProbe.kt</source>
+        <source>app/src/main/java/com/yicamalt/grid/GridCoordinator.kt</source>
+        <tests>app/src/test/java/com/yicamalt/media/DeviceCapsProbeTest.kt</tests>
+        <tests>app/src/test/java/com/yicamalt/grid/GridCoordinatorTest.kt</tests>
+      </target>
+      <observability>
+        <log-prefix>[Grid]</log-prefix>
+        <critical-block>BLOCK_PROBE_CAPS, BLOCK_GRID_OPEN, BLOCK_GRID_AUDIO, BLOCK_GRID_DECODER_FAIL, BLOCK_HANDOFF_DRAIN, BLOCK_GRID_CLOSE</critical-block>
+      </observability>
+      <verification-ref>V-M-GRID</verification-ref>
+      <notes>
+        <note-1>2026-12-02 (GSD Phase 10, plan 10-01): implemented and JVM-verified (DeviceCapsProbeTest 5, GridCoordinatorTest 7 incl. 20x start/stop soak test and RedactionScanner). LiveSessionSupervisor.stop() updated to publish terminal LinkState to _linkState for prepareHandoff() drain.</note-1>
+        <note-2>Device concurrent-session / VPU spike on Xiaomi Mi 9 (TNP + TUTK concurrency, IOTYPE_WATCH_COUNT, Snapdragon 855 maxSupportedInstances) tracked in 10-DEVICE-VERIFICATION.md.</note-2>
+      </notes>
+    </M-GRID-SESSION>
+
+    <M-UI-GRID NAME="GridScreen" TYPE="UI_COMPONENT" LAYER="2" ORDER="25" STATUS="implemented">
+      <contract>
+        <purpose>Jetpack Compose 2x2 multi-camera grid screen, ViewModel, and AppShellScreen navigation entry point with clean tap-to-fullscreen LiveViewScreen handoff (GSD Phase 10, GRID-01/GRID-02, DEBT-02).</purpose>
+        <inputs>
+          <param name="slots" type="StateFlow&lt;List&lt;GridSlotSnapshot&gt;&gt; (M-GRID-SESSION)" />
+          <param name="caps" type="StateFlow&lt;GridCaps?&gt; (M-GRID-SESSION)" />
+          <param name="cameras" type="CameraListPort.cachedCameras() (M-CAMERA-LIST)" />
+        </inputs>
+        <outputs>
+          <param name="uiState" type="StateFlow&lt;GridUiState&gt; (value-free tiles, degradationMessage, loading, handoffInProgress)" />
+          <param name="onOpenCamera" type="CameraInfo callback after prepareHandoff() link drain completes" />
+        </outputs>
+        <errors>
+          <error code="DECODER_DEGRADED" />
+        </errors>
+      </contract>
+      <interface>
+        <type-GridTileUi PURPOSE="Value-free per-tile UI state (excludes deviceId from fields and toString)" STATUS="implemented" />
+        <type-GridUiState PURPOSE="Value-free 2x2 grid UI state (tiles, degradationMessage, loading, handoffInProgress)" STATUS="implemented" />
+        <export-GridViewModel PURPOSE="@HiltViewModel bridging GridCoordinator + CameraListPort: openGrid, closeGrid, toggleAudio, retryTile, attachSurface/detachSurface, onStart/onStop, onTileTap with handoffInProgress guard (BLOCK_OPEN_GRID, BLOCK_HANDOFF_TAP)" STATUS="implemented" />
+        <export-GridScreen PURPOSE="Compose 2x2 Column/Row grid with key(tile.slotIndex), AndroidView(TextureView) + Modifier.clipToBounds(), TopAppBar, degradation banner, mute/unmute toggle, retry/degraded overlay, LifecycleEventObserver, BackHandler (BLOCK_RENDER_GRID, BLOCK_RENDER_TILE_SURFACE, BLOCK_LIFECYCLE)" STATUS="implemented" />
+      </interface>
+      <depends>M-GRID-SESSION, M-CAMERA-LIST, M-UI-SHELL, M-UI-LIVEVIEW</depends>
+      <target>
+        <source>app/src/main/java/com/yicamalt/ui/grid/GridViewModel.kt</source>
+        <source>app/src/main/java/com/yicamalt/ui/grid/GridScreen.kt</source>
+        <source>app/src/main/java/com/yicamalt/ui/shell/AppShellScreen.kt</source>
+        <tests>app/src/test/java/com/yicamalt/ui/grid/GridViewModelTest.kt</tests>
+      </target>
+      <observability>
+        <log-prefix>[GridUI]</log-prefix>
+        <critical-block>BLOCK_OPEN_GRID, BLOCK_HANDOFF_TAP, BLOCK_RENDER_GRID, BLOCK_RENDER_TILE_SURFACE, BLOCK_LIFECYCLE</critical-block>
+      </observability>
+      <verification-ref>V-M-UI-GRID</verification-ref>
+      <notes>
+        <note-1>2026-12-02 (GSD Phase 10, plan 10-02): implemented and JVM-verified via RobolectricTestRunner (DEBT-02: GridViewModelTest 6 cases). AppShellScreen uses plain remember showGrid state (never rememberSaveable) and clears it on tab switch, openEventsTrigger, and logout.</note-1>
+      </notes>
+    </M-UI-GRID>
+
   </Modules>
 
   <DataFlow>
@@ -1837,6 +1920,8 @@
       <step-3 module="M-ONBOARDING" status="done" verification="V-M-ONBOARDING" plans="09-03">Build MIUI autostart/battery onboarding dialog and safe OEM intent fallback helper</step-3>
       <step-4 module="M-UI-LIVEVIEW" status="in-progress" verification="V-M-UI-LIVEVIEW">Polish live view (multi-camera, quality selector)</step-4>
       <step-5 module="M-UI-EVENTS" status="done" verification="V-M-UI-EVENTS" plans="05-04">Polish events (date filter via the day picker; paging is bounded server-side paging inside M-EVENT, no scroll-to-load)</step-5>
+      <step-6 module="M-GRID-SESSION" status="done" verification="V-M-GRID" plans="10-01">Implement DeviceCapsProbe and GridCoordinator for up to 4 concurrent P2P live tiles, SD quality forcing, single-active-audio mutex, and fullscreen handoff drain</step-6>
+      <step-7 module="M-UI-GRID" status="done" verification="V-M-UI-GRID" plans="10-02">Implement GridViewModel, GridScreen (2x2 Compose + TextureView), AppShellScreen Grid entry point, and DEBT-02 Robolectric tests</step-7>
     </Phase-4>
   </ImplementationOrder>
 

@@ -84,7 +84,17 @@ Plans:
   2. На устройстве, где 4 сессии превышают лимиты (инстансы декодера / вендор-сессии), сетка показывает меньше плиток или SD-only потоки с явным состоянием — вместо сломанных/чёрных плиток
   3. Звук в сетке — одна активная плитка: включение звука на одной плитке глушит остальные (без одновременного аудио)
   4. Логика grid/ViewModel покрыта Robolectric-тестами, зелёными в JVM-наборе без устройства
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ### Phase 11: Командный канал (RE) + PTZ и настройки камеры
@@ -97,7 +107,17 @@ Plans:
   2. Из settings-sheet на live-экране пользователь переключает IR-режим auto/on/off — камера видимо меняет ночной режим
   3. Пользователь переключает статусный LED — диод на камере физически отражает выбранное состояние
   4. Все команды идут по захваченному реальному каналу: джойстик — in-session IOCTRL, редкие тумблеры — захваченный cloud-эндпоинт, проверенный удалённо на устройстве; временный `POST v8/device/control` подтверждён захватом или удалён из кода
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ### Phase 12: Talk-back (двусторонний звук)
@@ -109,7 +129,17 @@ Plans:
   1. Пользователь держит кнопку push-to-talk на live-экране — голос слышен из динамика камеры; нижний (downlink) звук приглушён, пока кнопка зажата, и возвращается при отпускании
   2. Отпускание кнопки чисто завершает speak-сессию; повторные циклы «нажал-держал-отпустил» продолжают работать без вендорских киков и зависших сессий
   3. Первое использование talk-back запрашивает RECORD_AUDIO; при отказе видно понятное состояние с путём повторного запроса; после выдачи разрешения talk-back работает без перезапуска приложения
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ### Phase 13: RTSP-источники (вариант A)
@@ -122,7 +152,17 @@ Plans:
   2. RTSP-камера появляется в списке рядом с Yi-камерами, и её live воспроизводится тем же плеером/конвейером, что и у P2P-камер
   3. RTSP-источники переживают refresh облачных камер и logout/login — отдельная таблица Room, неразрушающая миграция
   4. RTSP-камера делает снапшоты и участвует в grid; неподдерживаемые для неё возможности (PTZ, архив, talk-back) дают понятный отказ вместо сломанного экрана
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ### Phase 14: Телефон как камера (вариант B, optional)
@@ -134,7 +174,17 @@ Plans:
   1. На телефоне-доноре пользователь включает режим «камера» (только при видимом приложении — FGS/target-34) и видит превью и RTSP-адрес для ввода на другом устройстве
   2. Другой телефон с YiCamAlt добавляет этот поток как обычный RTSP-источник и смотрит live с донора — end-to-end, без изменений клиентского кода
   3. Пока приложение донора видно, поток стабильно публикуется; выключение режима чисто завершает RTSP-сервер и поток
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+**Wave 1**
+- [ ] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ## Progress
@@ -145,7 +195,7 @@ Plans:
 |-------|-----------|----------------|--------|-----------|
 | 8. Запись live-стрима в MP4 | v1.1 | 3/5 | In Progress | - |
 | 9. Локальные уведомления о событиях | v1.1 | 0/TBD | Not started | - |
-| 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/TBD | Not started | - |
+| 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 0/TBD | Not started | - |
 | 12. Talk-back (двусторонний звук) | v1.1 | 0/TBD | Not started | - |
 | 13. RTSP-источники (вариант A) | v1.1 | 0/TBD | Not started | - |
