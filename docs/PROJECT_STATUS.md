@@ -13,12 +13,12 @@
 | Параметр | Значение |
 |---|---|
 | Репозиторий | `https://github.com/Paul771/YiCamAlt`, ветка `master`, Git LFS для `_apk/`; работа фазы 7 — ветка `gsd/phase-7-fixes` |
-| Текущий статус | **GSD Phase 10 (Сетка камер 2×2 / Grid 2×2): COMPLETE** — `DeviceCapsProbe`, `GridCoordinator` (`M-GRID-SESSION`), `GridViewModel`, `GridScreen` (`M-UI-GRID`), кнопка Grid в `AppShellScreen`, `DEBT-02` Robolectric `GridViewModelTest`; полный JVM-прогон 87 suites / 1177 tests / 0 failures / 2 skipped; верификация на Xiaomi Mi 9 (`10-DEVICE-VERIFICATION.md`: `hw-capped-4` `forceSd=true`, конкурентный старт TNP+TUTK и `BLOCK_HANDOFF_DRAIN`) |
-| Планы GSD | Фаза 10 — `.planning/phases/10-grid-2x2/`; Фаза 9 — `.planning/phases/09-lokalnye-uvedomleniya-o-sobytiyah/`; Фаза 8 — `08-zapis-live-strima-v-mp4/`; фаза 7 — `07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
+| Текущий статус | **GSD Phase 11 (Командный канал: PTZ, IR, Status LED, CTRL-06): Wave 1–2 code & JVM/APK gate COMPLETE; Mi 9 UAT pending (`11-03` Task 3)** — `CameraControlCodec` (`TNP` BE / `TUTK` LE), `CommandLinkPort` / `SupervisorCommandPort`, `YiDatabase` v4 (`ptz_supported`), `CTRL-06` удаление `v8/device/control`, `LiveViewModel` PTZ/IR/LED, `PtzJoystickOverlay`, `CameraSettingsSheet`; полный JVM-прогон **89 suites / 1192 tests / 0 failures / 2 skipped**; чек-лист UAT: `.planning/phases/11-komandnyj-kanal-ptz-nastrojki/11-DEVICE-VERIFICATION.md` |
+| Планы GSD | Фаза 11 — `.planning/phases/11-komandnyj-kanal-ptz-nastrojki/`; Фаза 10 — `.planning/phases/10-grid-2x2/`; Фаза 9 — `.planning/phases/09-lokalnye-uvedomleniya-o-sobytiyah/`; Фаза 8 — `08-zapis-live-strima-v-mp4/`; фаза 7 — `07-regression-fixes/`; фаза 6 — `06-release-build/`; фаза 5 — `05-events-feed/`; фаза 4 — `04-sd-archive/`; фаза 3 — `03-live-view/`; фаза 2 — `02-p2p/`; фаза 1 — `01-secrets-camera-list/` |
 | Сборка релиза | Инструкция в `docs/RELEASE.md`. Ключ подписи хранится вне репозитория (в `%USERPROFILE%\.yicamalt\`), пароли в Git не попадают; резервная копия делается пользователем |
 | Устройство | Физический телефон Xiaomi Mi 9 по USB; эмулятор не нужен |
 | Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6); 7) REC-01/REC-02: запись live в MP4 (Phase 8); 8) `NOTF-02..05` & `DEBT-01`: локальные уведомления, тихие часы, deep-link, MIUI-онбординг и `EventMediaFiles.wipeAll()` (Phase 9); 9) `GRID-01`, `GRID-02`, `DEBT-02`: Сетка 2×2, caps-probe деградация, одна активная аудио-плитка, Robolectric `GridViewModelTest` (Phase 10) |
-| Следующий шаг | Phase 11 Wave 0 RE (`11-01`) завершён — переход к Wave 1 (`11-02` реализация PTZ/IR/LED кодека, `CTRL-06` cleanup и UI) |
+| Следующий шаг | Phase 11 Wave 2 (`11-03` Tasks 1–2) завершены — выполнить Task 3 (UAT `CTRL-03..CTRL-06` на Xiaomi Mi 9 по `11-DEVICE-VERIFICATION.md`) |
 
 ### 0.15 GSD Phase 11 Wave 0 RE: Командный канал (PTZ, IR, Status LED, CTRL-06) (2026-12-02)
 
@@ -38,6 +38,14 @@
 
 2. **PTZ capability (`CTRL-03`):** в `/v5/devices/list` (`ipcParam`) нет флага PTZ (`p2p_encrypt`, `mac`, `ip`, `rssi`, `wakeup`). Официальный клиент проверяет `abilityMap.get("move_control").isSupport` из облачного каталога моделей `/v8/monitor/deviceModels`.
 3. **Вердикт по облачному каналу (`CTRL-06` — `v8/device/control`):** across all 11 DEX files in `base.apk` и 210 эндпоинтов в `docs/reference/yi-cloud-endpoints.md` зафиксировано **0 вхождений** `v8/device/control` / `device/control`. PTZ, IR и Status LED работают на 100% через P2P IOCTRL (`CameraCommandHelper` -> `AntsCamera.sendP2PMessage`). Спекулятивный `POST v8/device/control` (`YiCloudCommandApi.kt`, `CommandTransportRetrofit`, `CommandPayload`) **зафиксирован к удалению** в плане `11-02`.
+
+### 0.16 GSD Phase 11 Wave 1–2: реализация PTZ/IR/LED, CTRL-06 cleanup и Compose UI (2026-12-02)
+
+1. **Кодек и транспорт (`M-CAMERA-CMD`, `M-LIVE-SESSION`, `11-02`):** `CameraControlCodec` формирует байтово-точные пакеты для TNP (Big-Endian) и TUTK (Little-Endian): PTZ Move (`16402`, 8 B), PTZ Stop (`16403`, 4 B), IR Mode (`4897`, 32 B, `AUTO=1/OFF=2/ON=3`), Status LED (`4869`, 4 B, `0=ON/1=OFF`), а также парсит `817` (байты `10` и `49`) и подтверждения `4898`/`4877`. `CommandLinkPort` / `SupervisorCommandPort` подключены в `LiveSessionSupervisor.commandPort(transport)`.
+2. **Capability и БД (`M-CAMERA-LIST`, `M-LOCAL-DB`, `11-02`):** `DeviceRecordParser` извлекает `ptzSupported` (`move_control` + fallback по модели) в `CameraInfo`, `P2pCredentials` и `CameraEntity` (`YiDatabase` v4, колонка `ptz_supported`).
+3. **CTRL-06 cleanup (`11-02`):** удалены `YiCloudCommandApi.kt` (`POST v8/device/control`), `CommandTransportRetrofit` и `CommandPayload`; `CameraCommandService` переведён на `CommandLinkPort` + `CameraControlCodec`.
+4. **Compose UI (`M-UI-LIVEVIEW`, `11-03` Tasks 1–2):** реализованы `PtzJoystickOverlay` (в `BLOCK_OVERLAYS` поверх `BLOCK_GESTURES`, виден только при `ui.ptzSupported && ui.isLive && !archive.inArchive`, гарантированный `onRelease()` на up/cancel/dispose) и `CameraSettingsSheet` (`ModalBottomSheet` для IR `Авто`/`Вкл`/`Выкл` и `Switch` «Индикатор камеры»), подключённые в `LiveViewScreen` + `LiveViewModel.isLive`.
+5. **Верификация и UAT:** `:app:testDebugUnitTest :app:assembleDebug` — **89 suites, 1192 tests, 0 failures, 2 skipped**, debug APK собран (`vendor natives: OK`). Чек-лист проверки на Xiaomi Mi 9: `.planning/phases/11-komandnyj-kanal-ptz-nastrojki/11-DEVICE-VERIFICATION.md`.
 
 ### 0.11 GSD Phase 7: регрессионные исправления и релиз 1.0.2 (2026-11-15)
 

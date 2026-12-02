@@ -1,8 +1,8 @@
 // FILE: LiveViewScreen.kt
-// VERSION: 0.4.0
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Compose live view of one camera (M-UI-LIVEVIEW renderer): TextureView video with badge and controls drawn
-//     over the picture, fullscreen, pinch / pan / double-tap zoom, snapshot and lifecycle binding.
+//     over the picture, fullscreen, pinch / pan / double-tap zoom, snapshot, PTZ joystick, IR/LED settings, and lifecycle binding.
 //   SCOPE: binds LiveViewModel to the composition (open on enter, ON_STOP / ON_START, closeScreen on dispose);
 //     TextureView in one stable composition slot (portrait and fullscreen differ only by modifiers); fullscreen by
 //     button or landscape with hidden system bars, controls auto-hide in fullscreen, back leaves fullscreen first
@@ -11,9 +11,11 @@
 //     orientation and system bars restored on leave (D-10); SD archive panel under the video (D-01) with the day
 //     dialog, fullscreen overlay pause / «Живой» and a «Запись HH:mm:ss» label in the archive. Phase 8 REC UI: the
 //     record button in the overlay row (D-06), the red-dot REC indicator with the duration counter (D-07, always
-//     visible while recording) and the saved-recording chip with tap-to-open in the system player (D-08). Never
-//     shows or logs the device id or camera name; the recording uri exists only in the event and the Intent.
-//   DEPENDS: M-UI-LIVEVIEW (LiveViewModel, ZoomMath, ArchivePanel, DayPickerDialog), M-MEDIA-SNAPSHOT (via the view model)
+//     visible while recording) and the saved-recording chip with tap-to-open in the system player (D-08). Phase 11
+//     control UI: PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES (ui.ptzSupported && ui.isLive && !archive.inArchive)
+//     and Settings button opening CameraSettingsSheet (IR auto/on/off + Status LED toggle). Never shows or logs the
+//     device id or camera name; the recording uri exists only in the event and the Intent.
+//   DEPENDS: M-UI-LIVEVIEW (LiveViewModel, ZoomMath, ArchivePanel, DayPickerDialog, PtzJoystickOverlay, CameraSettingsSheet), M-MEDIA-SNAPSHOT (via the view model)
 //   LINKS: M-UI-LIVEVIEW, V-M-UI-LIVEVIEW, M-UI-SHELL
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -111,13 +114,16 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 // START_MODULE_MAP
-//   LiveViewScreen - live view of one camera: TextureView video, badge, sound / HD-SD / REC (D-06) / snapshot / fullscreen controls,
-//     REC indicator chip + saved-recording chip in the badge overlay (D-07/D-08), retry / connect, zoom gestures,
-//     lifecycle binding, archive panel / day dialog / fullscreen archive controls.
+//   LiveViewScreen - live view of one camera: TextureView video, badge, sound / HD-SD / REC (D-06) / snapshot /
+//     settings (CameraSettingsSheet) / fullscreen controls, PtzJoystickOverlay (PTZ cameras in live), REC indicator
+//     chip + saved-recording chip in the badge overlay (D-07/D-08), retry / connect, zoom gestures, lifecycle binding,
+//     archive panel / day dialog / fullscreen archive controls.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 08-04: REC in the live overlay (D-06/D-07/D-08). Task 1: a REC IconButton in the
+//   LAST_CHANGE: v0.5.0 - GSD plan 11-03: wired PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES (gated on
+//     ui.ptzSupported && ui.isLive && !archive.inArchive) and Settings IconButton opening CameraSettingsSheet (IR + LED).
+//   PREV_CHANGE: v0.4.0 - GSD plan 08-04: REC in the live overlay (D-06/D-07/D-08). Task 1: a REC IconButton in the
 //     existing controls row (sound / quality / REC / snapshot / fullscreen order), FiberManualRecord when idle and
 //     StopCircle while ui.recActive (RecAccent red), onClick -> viewModel.toggleRecording() (no screen-side state);
 //     the row's existing visibility shows it in portrait and fullscreen. Task 2: the REC indicator chip
@@ -229,6 +235,7 @@ fun LiveViewScreen(
     val activity = remember(context) { context.findActivity() }
     val ui by viewModel.ui.collectAsState()
     val archive by viewModel.archive.collectAsState()
+    var settingsOpen by remember { mutableStateOf(false) }
     // UI-only display zone (the view model uses LiveEnvironment.zone()); wall clock for today's ruler centre.
     val zone = remember { ZoneId.systemDefault() }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -549,6 +556,15 @@ fun LiveViewScreen(
                 } else if (ui.showConnect) {
                     Button(onClick = { viewModel.connect() }, modifier = Modifier.align(Alignment.Center)) { Text("Подключить") }
                 }
+                if (ui.ptzSupported && ui.isLive && !archive.inArchive) {
+                    PtzJoystickOverlay(
+                        onDrag = viewModel::onPtzDrag,
+                        onRelease = viewModel::onPtzRelease,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 12.dp, bottom = 56.dp),
+                    )
+                }
                 if (controlsVisible || !fullscreen) {
                     Row(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(OverlayBg)
@@ -598,6 +614,9 @@ fun LiveViewScreen(
                         IconButton(onClick = onSnapshot) {
                             Icon(Icons.Filled.PhotoCamera, contentDescription = "Снимок", tint = Color.White)
                         }
+                        IconButton(onClick = { settingsOpen = true }) {
+                            Icon(Icons.Filled.Settings, contentDescription = "Настройки камеры", tint = Color.White)
+                        }
                         IconButton(onClick = { if (fullscreen) exitFullscreen() else enterFullscreen() }) {
                             Icon(
                                 if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
@@ -632,6 +651,16 @@ fun LiveViewScreen(
                     viewModel.archiveCloseDays()
                 },
                 onDismiss = viewModel::archiveCloseDays,
+            )
+        }
+        if (settingsOpen) {
+            CameraSettingsSheet(
+                irMode = ui.irMode,
+                statusLedEnabled = ui.statusLedEnabled,
+                settingsBusy = ui.settingsBusy,
+                onSelectIrMode = viewModel::setIrMode,
+                onToggleLed = viewModel::setStatusLed,
+                onDismiss = { settingsOpen = false },
             )
         }
     }

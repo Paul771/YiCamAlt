@@ -209,6 +209,7 @@ data class LiveViewUi(
     val recActive: Boolean,
     val recSeconds: Int,
     // Phase 11 camera control (CTRL-03..CTRL-05)
+    val isLive: Boolean = false,
     val ptzSupported: Boolean = false,
     val irMode: IrMode = IrMode.AUTO,
     val statusLedEnabled: Boolean = true,
@@ -910,6 +911,7 @@ class LiveViewModel @Inject constructor(
             videoRendering = decoder is DecoderStatus.Rendering,
             recActive = recState is RecordingState.Recording,
             recSeconds = recSeconds,
+            isLive = live,
             ptzSupported = ptzSupported,
             irMode = irMode,
             statusLedEnabled = statusLedEnabled,

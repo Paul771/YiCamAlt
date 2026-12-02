@@ -126,7 +126,7 @@
         <export-eventDao PURPOSE="Access event table operations" />
         <export-deviceDao PURPOSE="Access device registry operations" />
         <export-syncDao PURPOSE="Access sync status table" />
-        <export-cameraDao PURPOSE="Camera cache table, schema v2: cameras row + transport, shared; no secret column" STATUS="implemented" />
+        <export-cameraDao PURPOSE="Camera cache table, schema v4: cameras row + transport, shared, ptz_supported; no secret column" STATUS="implemented" />
         <export-replaceAll PURPOSE="CameraDao.replaceAll: delete + inserts in one Room transaction (used by the M-CAMERA-LIST refresh)" STATUS="implemented" />
       </interface>
       <depends>M-CONFIG</depends>
@@ -146,6 +146,7 @@
         <note-1>BLOCK_DB_WRITE logs no identifiers (SEC-01): only online= and hasModel= flags, never the device serial (plan 01-02).</note-1>
         <note-2>Plan 01-12: schema version 2 (cameras row + transport, shared) with fallbackToDestructiveMigration, so the cache is wiped once on upgrade. P2P secrets never reach Room (SEC-04): YiDatabaseTest pins the exact cameras column set via PRAGMA table_info.</note-2>
         <note-3>2026-11-03 (GSD Phase 5, plan 05-02): schema version 3. The events table (event_key PK, device_id, time_ms, type, sub_type, file_type, has_clip, play_time_s, thumb_path, cached_at) is value-free: no URL, key or payload column (YiDatabaseTest `events table has no url or key column`). EventDao feed / calendar / thumbnail queries; app_meta holds the M-EVENT gate keys. Destructive migration as for v2.</note-3>
+        <note-4>2026-12-02 (GSD Phase 11, plan 11-02): schema version 4 adds ptz_supported INTEGER NOT NULL DEFAULT 0 to cameras (destructive migration; YiDatabaseTest v4 checks).</note-4>
       </notes>
     </M-LOCAL-DB>
 
@@ -341,46 +342,51 @@
         <note-5>getLiveStreamUrl stays as legacy (the cloud list carries no stream URL, so it throws NoStreamUrl after a refresh); live view goes through getCredentials in GSD Phase 2.</note-5>
         <note-6>2026-10-16 (GSD Phase 2, plan 02-01): every camera without a transportVerified record gets at most one signed GET /v4/tnp/device_info per user refresh (not only TNP-by-type cameras); verified records are reused with zero extra calls; a network failure keeps a verified record or yields UNKNOWN / via=none (never a guess). The registry implements P2pCredentialsSource (export credentialsFor). Value-free markers: [Camera][creds][BLOCK_RESOLVE_P2P_CREDENTIALS] transport= via=deviceInfo|uid|none listType= tnpInfo=ok|incomplete|notTnp|rejected|failed|reused hasPassword= needsPincode=, and the summary stored= withLicense= withPassword= verified=.</note-6>
         <note-7>2026-11-03 (GSD Phase 5, plan 05-02): CameraRegistry.wipeLocked also runs M-EVENT EventCacheCleaner.wipeAll (rows, event meta keys, media refs, preview / clip files) under runCatching, so logout, the start-up purge and the no-cameras answer wipe the alert cache; a failing event wipe does not block the credential and camera wipe (log [CameraRegistry][wipe][BLOCK_WIPE] events=wiped|failed).</note-7>
+        <note-8>2026-12-02 (GSD Phase 11, plan 11-02): DeviceRecordParser extracts ptzSupported (move_control / model fallback) into CameraInfo, P2pCredentials, and CameraEntity v4 (ptz_supported).</note-8>
       </notes>
     </M-CAMERA-LIST>
 
-    <M-CAMERA-CMD NAME="CameraCommand" TYPE="CORE_LOGIC" LAYER="1" ORDER="3" STATUS="planned">
+    <M-CAMERA-CMD NAME="CameraCommand" TYPE="CORE_LOGIC" LAYER="1" ORDER="3" STATUS="implemented">
       <contract>
-        <purpose>Send camera control commands: PTZ (pan/tilt), IR night vision toggle, sound speaker, capture photo, switch recording mode, firmware update check. Commands sent via cloud relay.</purpose>
+        <purpose>Build and dispatch camera control commands (PTZ pan/tilt/stop, IR night-vision auto/on/off, Status LED on/off, DevInfo 817 parsing) exclusively over the active P2P IOCTRL session (TNP Big-Endian / TUTK Little-Endian); CTRL-06 removed speculative cloud POST v8/device/control.</purpose>
         <inputs>
-          <param name="deviceId" type="String" />
-          <param name="command" type="CameraCommand" />
-          <param name="params" type="Map&lt;String, Any&gt;" />
+          <param name="commandPort" type="CommandLinkPort (from LiveSessionSupervisor.commandPort)" />
+          <param name="direction / irMode / ledEnabled" type="PtzDirection / IrMode / Boolean" />
         </inputs>
         <outputs>
-          <param name="CommandResult" type="CommandResult (Success | Error)" />
+          <param name="IoCtrlFrame / CommandResult" type="Byte-order-aware IOCTRL frame or CommandResult" />
         </outputs>
         <errors>
-          <error code="CMD_UNSUPPORTED_MODEL" />
-          <error code="CMD_CAMERA_OFFLINE" />
-          <error code="CMD_TIMEOUT" />
+          <error code="NotConnected" />
+          <error code="Unsupported" />
         </errors>
       </contract>
       <interface>
-        <export-sendPTZCommand PURPOSE="Send PTZ rotation command" />
-        <export-toggleIR PURPOSE="Toggle IR night vision" />
-        <export-toggleSound PURPOSE="Toggle speaker / two-way audio" />
-        <export-capturePhoto PURPOSE="Capture single photo from camera" />
-        <export-setRecordingMode PURPOSE="Set SD/cloud recording mode" />
+        <export-CameraControlCodec PURPOSE="Pure TNP BE / TUTK LE builders for PTZ (16402/16403), IR (4897), Status LED (4869), joystick directionFromJoystick, and 817/4898/4877 parsers" STATUS="implemented" />
+        <type-IrMode PURPOSE="AUTO(1) | OFF(2) | ON(3)" STATUS="implemented" />
+        <type-PtzDirection PURPOSE="STOP(0) | UP(1)..DOWN_RIGHT(8)" STATUS="implemented" />
+        <type-IoCtrlFrame PURPOSE="type + payload ByteArray" STATUS="implemented" />
+        <type-DevInfoControlState PURPOSE="Parsed 817 offsets 10 (irMode) and 49 (statusLedEnabled)" STATUS="implemented" />
+        <export-CameraCommandService PURPOSE="Dispatches control commands via CommandLinkPort + CameraControlCodec (CTRL-06)" STATUS="implemented" />
       </interface>
-      <depends>M-HTTP, M-AUTH, M-CAMERA-LIST</depends>
+      <depends>M-LIVE-SESSION, M-CAMERA-LIST, M-STREAM-CORE</depends>
       <target>
-        <source>app/src/main/java/com/yicamalt/camera/CameraCommandModule.kt</source>
+        <source>app/src/main/java/com/yicamalt/camera/CameraControlCodec.kt</source>
+        <source>app/src/main/java/com/yicamalt/camera/CameraCommandService.kt</source>
+        <source>app/src/main/java/com/yicamalt/camera/CommandModels.kt</source>
+        <source>app/src/main/java/com/yicamalt/camera/CameraModule.kt</source>
+        <tests>app/src/test/java/com/yicamalt/camera/CameraControlCodecTest.kt</tests>
+        <tests>app/src/test/java/com/yicamalt/camera/CameraCommandCleanupTest.kt</tests>
         <tests>app/src/test/java/com/yicamalt/camera/CameraCommandModuleTest.kt</tests>
       </target>
       <observability>
-        <log-prefix>[CameraCmd]</log-prefix>
-        <critical-block>BLOCK_VALIDATE_COMMAND, BLOCK_SEND_COMMAND, BLOCK_WAIT_ACK</critical-block>
+        <log-prefix>[P2P][ctrl]</log-prefix>
+        <critical-block>BLOCK_VALIDATE_COMMAND, BLOCK_SEND_COMMAND, BLOCK_PTZ_MOVE, BLOCK_PTZ_STOP, BLOCK_SET_IR_MODE, BLOCK_SET_STATUS_LED</critical-block>
       </observability>
       <verification-ref>V-M-CAMERA-CMD</verification-ref>
       <notes>
-        <note-1>Commands sent via POST /v1/camera/control (reverse-engineered JSON protocol).</note-1>
-        <note-2>PTZ coordinates: normalize joystick input to camera pan/tilt angles.</note-2>
+        <note-1>2026-12-02 (GSD Phase 11, plan 11-01): Static RE of Yi Home 6.9.8 (11 DEX files) and yi-cloud-endpoints.md (210 endpoints) confirmed 0 occurrences of v8/device/control; PTZ (16402/16403), IR (4897), Status LED (4869), and DevInfo (816/817) run 100% over P2P IOCTRL.</note-1>
+        <note-2>2026-12-02 (GSD Phase 11, plan 11-02): Deleted YiCloudCommandApi.kt, CommandTransportRetrofit, and CommandPayload (CTRL-06); implemented CameraControlCodec + CameraCommandService over CommandLinkPort.</note-2>
       </notes>
     </M-CAMERA-CMD>
 
@@ -675,7 +681,7 @@
 
     <M-UI-LIVEVIEW NAME="LiveViewScreen" TYPE="UI_COMPONENT" LAYER="2" ORDER="2" STATUS="implemented">
       <contract>
-        <purpose>Live view screen over LiveSessionSupervisor: TextureView video, connection badge (D-04), sound (D-05), HD/SD (D-06/D-07), snapshot, fullscreen + pinch/pan/double-tap zoom (D-08/D-09), lifecycle stop/resume (D-10); no PTZ, no camera selector (v2: CTRL-01, LIVE-13)</purpose>
+        <purpose>Live view screen over LiveSessionSupervisor: TextureView video, connection badge (D-04), sound (D-05), HD/SD (D-06/D-07), snapshot, fullscreen + pinch/pan/double-tap zoom (D-08/D-09), lifecycle stop/resume (D-10), PTZ joystick overlay (CTRL-03), IR mode &amp; Status LED settings sheet (CTRL-04, CTRL-05); no camera selector (LIVE-13)</purpose>
       </contract>
       <interface>
         <export-LiveViewScreen PURPOSE="Compose screen (deviceId, title, onClose, viewModel): TextureView in one stable slot, badge and sound / HD-SD / snapshot / fullscreen controls over the picture, fullscreen by button or rotation with hidden bars and 4 s control auto-hide, pinch / pan / double-tap zoom, keepScreenOn while rendering, getBitmap(videoWidth, videoHeight) snapshot with the API 26-28 permission, ON_STOP / ON_START binding" STATUS="implemented" />
@@ -697,11 +703,16 @@
         <export-TimelineRuler PURPOSE="Composable 64 dp Canvas ruler: segments, ticks, centre cursor, pinch / pan, release-to-seek (BLOCK_TIMELINE_GESTURE)" STATUS="implemented" />
         <export-ArchivePanel PURPOSE="Composables ArchivePanel (day button, pause / Живой row, D-07 texts, Повторить, ruler; BLOCK_ARCHIVE_PANEL) and DayPickerDialog (month grid with dots on recorded days); overload DayPickerDialog(today, selected?, markedDays) reused by M-UI-EVENTS (plan 05-04)" STATUS="implemented" />
         <fn-openAt PURPOSE="GSD Phase 5, plan 05-05: ArchiveCoordinator.openAt(targetMs) one-shot jump (QUEUED until the index is known, FIRED = selectDay + seek, HIDDEN, IGNORED; a day without recordings -> hint «Нет записи в это время»; NO_CARD / CARD_ERROR drop it; any user archive action cancels it; BLOCK_ARCHIVE_OPEN_AT); LiveViewModel.openAt forwards (Toast «Архив SD на этой камере недоступен» when hidden); LiveViewScreen(initialArchiveMs) calls it once per screen entry" STATUS="implemented" />
+        <export-PtzJoystickOverlay PURPOSE="GSD Phase 11, plan 11-03: circular tap-hold-move PTZ joystick overlay rendered in BLOCK_OVERLAYS above BLOCK_GESTURES when ui.ptzSupported &amp;&amp; ui.isLive &amp;&amp; !archive.inArchive; guaranteed onRelease() on up/cancel/dispose (T-11-08)" STATUS="implemented" />
+        <export-CameraSettingsSheet PURPOSE="GSD Phase 11, plan 11-03: ModalBottomSheet for IR night-vision mode (AUTO/ON/OFF, CTRL-04) and Status LED toggle (CTRL-05), opened from bottom-center Settings IconButton" STATUS="implemented" />
+        <fn-cameraControl PURPOSE="GSD Phase 11, plan 11-02: LiveViewModel.onPtzDrag (120 ms throttle + direction bucket), onPtzRelease (out-of-throttle PTZ_STOP), setIrMode, setStatusLed, and passive 817/4898/4877 reply sync" STATUS="implemented" />
       </interface>
-      <depends>M-UI-SHELL, M-LIVE-SESSION, M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-SNAPSHOT, M-STREAM-CORE, M-P2P-CREDS, M-SD-ARCHIVE</depends>
+      <depends>M-UI-SHELL, M-LIVE-SESSION, M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-SNAPSHOT, M-STREAM-CORE, M-P2P-CREDS, M-SD-ARCHIVE, M-CAMERA-CMD</depends>
       <target>
         <source>app/src/main/java/com/yicamalt/ui/live/LiveViewScreen.kt</source>
         <source>app/src/main/java/com/yicamalt/ui/live/LiveViewModel.kt</source>
+        <source NOTE="GSD Phase 11, plan 11-03">app/src/main/java/com/yicamalt/ui/live/PtzJoystickOverlay.kt</source>
+        <source NOTE="GSD Phase 11, plan 11-03">app/src/main/java/com/yicamalt/ui/live/CameraSettingsSheet.kt</source>
         <source>app/src/main/java/com/yicamalt/ui/live/ZoomMath.kt</source>
         <source NOTE="GSD Phase 4, plan 04-06">app/src/main/java/com/yicamalt/ui/live/ArchiveCoordinator.kt</source>
         <source NOTE="GSD Phase 4, plan 04-07">app/src/main/java/com/yicamalt/ui/live/TimelineMath.kt</source>
@@ -716,7 +727,7 @@
       </target>
       <observability>
         <log-prefix>[LiveView]</log-prefix>
-        <critical-block>BLOCK_OPEN_LIVE, BLOCK_BADGE, BLOCK_TOGGLE_AUDIO, BLOCK_QUALITY_SWITCH, BLOCK_SNAPSHOT, BLOCK_LIFECYCLE, BLOCK_REFRESH, BLOCK_ARCHIVE_ACTION (view model); BLOCK_RENDER_VIDEO_SURFACE, BLOCK_FULLSCREEN, BLOCK_GESTURES, BLOCK_OVERLAYS, BLOCK_BIND_LIVE, BLOCK_SNAPSHOT_CAPTURE, BLOCK_LIFECYCLE (screen); BLOCK_ARCHIVE_LOAD, BLOCK_ARCHIVE_HIDE, BLOCK_ARCHIVE_TUTK_HIDE (coordinator); BLOCK_ARCHIVE_PANEL, BLOCK_TIMELINE_GESTURE (archive UI)</critical-block>
+        <critical-block>BLOCK_OPEN_LIVE, BLOCK_BADGE, BLOCK_TOGGLE_AUDIO, BLOCK_QUALITY_SWITCH, BLOCK_SNAPSHOT, BLOCK_LIFECYCLE, BLOCK_REFRESH, BLOCK_ARCHIVE_ACTION, BLOCK_PTZ_MOVE, BLOCK_PTZ_STOP, BLOCK_SET_IR_MODE, BLOCK_SET_STATUS_LED, BLOCK_DEVINFO_SYNC (view model); BLOCK_RENDER_VIDEO_SURFACE, BLOCK_FULLSCREEN, BLOCK_GESTURES, BLOCK_OVERLAYS, BLOCK_BIND_LIVE, BLOCK_SNAPSHOT_CAPTURE, BLOCK_LIFECYCLE, BLOCK_PTZ_JOYSTICK_GESTURE, BLOCK_PTZ_JOYSTICK_DISPOSE, BLOCK_CAMERA_SETTINGS_SHEET (screen); BLOCK_ARCHIVE_LOAD, BLOCK_ARCHIVE_HIDE, BLOCK_ARCHIVE_TUTK_HIDE (coordinator); BLOCK_ARCHIVE_PANEL, BLOCK_TIMELINE_GESTURE (archive UI)</critical-block>
       </observability>
       <verification-ref>V-M-UI-LIVEVIEW</verification-ref>
       <notes>
@@ -726,6 +737,7 @@
         <note-4>2026-10-31 (GSD Phase 4, plans 04-06 / 04-07): SD archive on the camera screen. ArchiveCoordinator (ArchiveCoordinatorTest 28) per open, closed with the screen; LiveViewModel v0.3.0 archive API (LiveViewModelTest 33), LiveEnvironment.wallNow / zone, onStop calls coordinator onBackground before the background stop, HD/SD hidden in the archive; TimelineMath (TimelineMathTest 14), CalendarGrid (CalendarGridTest 6), TimelineRuler and ArchivePanel / DayPickerDialog composables (compile-only, no Compose UI test); LiveViewScreen v0.2.0 shows the panel under the video in portrait and pause / Живой in the fullscreen overlay. Depends += M-SD-ARCHIVE. Device checks H-SD1..H-SD10 pending (04-HUMAN-UAT.md).</note-4>
         <note-5>2026-10-31 (GSD Phase 4, plans 04-11 / 04-12, device defects 1-3 and W-1): ArchiveUi.rulerMs (live wall time floored to 1 s in Live for today, archive position otherwise; null in Live with a past day; «Живой» selects today, midnight roll-over), ArchivePanel.IDLE (display-only; spinner only while a fetch is in flight on a healthy link), index refresh (index only, BLOCK_ARCHIVE_REFRESH) on every liveEpoch, every 60 s (today, healthy, foreground) and before a seek from Live / past the last known end (pending seek &lt;= 3 s, then the old list); Paused(SILENT) hint «Нет записи в это время». ArchiveCoordinatorTest 57, LiveViewModelTest 33. Device: H-SD11, H-SD12, H-SD13 pending.</note-5>
         <note-6>2026-11-04 (GSD Phase 5, plan 05-05): entry point from an event: LiveViewScreen(initialArchiveMs) / LiveViewModel.openAt / ArchiveCoordinator.openAt (ArchiveCoordinatorTest 67 with the openAt cases, LiveViewModelTest 35). The Toast collector starts before open / openAt so the hidden-archive Toast is not lost. CalendarGrid.month(selected) is nullable for the events picker. Device checks H-EV6 / H-EV7 pending.</note-6>
+        <note-7>2026-12-02 (GSD Phase 11, plans 11-02 / 11-03): PTZ joystick overlay (PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES, gated on ui.ptzSupported &amp;&amp; ui.isLive &amp;&amp; !archive.inArchive, guaranteed onRelease on pointer up/cancel/dispose) and CameraSettingsSheet (ModalBottomSheet for IR AUTO/ON/OFF + Status LED Switch). LiveViewModel throttles PTZ drags (120 ms) and observes 817/4898/4877 replies (LiveViewModelTest 50).</note-7>
       </notes>
     </M-UI-LIVEVIEW>
 
@@ -1353,6 +1365,8 @@
         <export-LiveModule PURPOSE="Hilt: @Binds NetworkMonitor -> AndroidNetworkMonitor" STATUS="implemented" />
         <export-DefaultMediaSession PURPOSE="Production MediaSession: key-frame tee into FramePipeline, AudioPipeline with mute gate (setMuted), resetPipeline for decoder resets, stats, audioAvailability; release ignores later units; expectGeneration / lastFrame (plan 04-05)" STATUS="implemented" />
         <export-SupervisorArchivePort PURPOSE="ArchiveLinkPort over the supervisor (plan 04-06): delegation to the current live link and MediaSession; framesIn() from the current MediaSession; linkHealthy() = live link and network available and state Live; without a live link send false / useCount null" STATUS="implemented" />
+        <export-CommandLinkPort PURPOSE="Narrow command port over the active P2P link (plan 11-02): sendIoCtrl(type, payload), ioCtrlReplies, isLive(), bigEndian" STATUS="implemented" />
+        <export-SupervisorCommandPort PURPOSE="CommandLinkPort implementation over LiveSessionSupervisor (plan 11-02), returned by LiveSessionSupervisor.commandPort(transport)" STATUS="implemented" />
       </interface>
       <depends>M-STREAM-CORE, M-TNP-LINK, M-TUTK-LINK, M-P2P-CREDS</depends>
       <target>
@@ -1365,6 +1379,8 @@
         <source>app/src/main/java/com/yicamalt/live/LiveModule.kt</source>
         <source>app/src/main/java/com/yicamalt/live/DefaultMediaSession.kt</source>
         <source NOTE="GSD Phase 4, plan 04-06">app/src/main/java/com/yicamalt/live/SupervisorArchivePort.kt</source>
+        <source NOTE="GSD Phase 11, plan 11-02">app/src/main/java/com/yicamalt/live/CommandLinkPort.kt</source>
+        <source NOTE="GSD Phase 11, plan 11-02">app/src/main/java/com/yicamalt/live/SupervisorCommandPort.kt</source>
         <tests>app/src/test/java/com/yicamalt/live/LiveSessionSupervisorTest.kt</tests>
         <tests>app/src/test/java/com/yicamalt/live/QualityControllerTest.kt</tests>
         <tests>app/src/test/java/com/yicamalt/live/ResumePolicyTest.kt</tests>
@@ -1383,6 +1399,7 @@
         <note-3>2026-10-30 (GSD Phase 4, plans 04-05 / 04-06, supervisor v0.3.0): stream modes via setStreamMode (BLOCK_STREAM_MODE): stall window 10 s in LIVE, archiveStallMs 35 s in ARCHIVE, off in PAUSED, measured from max(last frame growth, last mode switch); a link reaching Streaming resets the mode to LIVE, then liveEpoch += 1 after Live is published; replies of every watched link forwarded on ioCtrlReplies (buffer 16, drop oldest); HD/SD requests only in LIVE; archivePort(transport, encrypted) returns SupervisorArchivePort (new file live/SupervisorArchivePort.kt: ArchiveLinkPort by pure delegation, framesIn() = current MediaSession.framesIn(), linkHealthy() = live link and network available and state Live). MediaSession gains expectGeneration / lastFrame (default bodies), DefaultMediaSession forwards the gate to FramePipeline and records the last gated FrameObservation. JVM: LiveSessionSupervisorTest 47, DefaultMediaSessionTest 12. Device: H-SD3, H-SD5, H-SD10 pending.</note-3>
         <note-4>2026-10-31 (GSD Phase 4, plan 04-10, gap closure W-2): a link closed by the stall watchdog in ARCHIVE mode never resets the attempt counter (counts as unhealthy even after 30 s) when frames stopped growing less than healthyResetMs after Streaming; a long archive playback that then stalls and every LIVE stall keep the Phase 3 reset rule; BLOCK_STALL logs keepsAttempt=; archiveStallCount() (monotonic, ARCHIVE stalls only) exposed through SupervisorArchivePort. LiveSessionSupervisorTest 51. Device: H-SD10, H-SD14 pending.</note-4>
         <note-5>2026-11-14 (GSD Phase 7, plan 07-03): MediaSession / SupervisorArchivePort / PlaybackController resetPipeline hook on seek and goLive to clear stale frames and re-arm keyframe gate; QualityController verifies default SD quality on Relay link modes (LIVE-07). DefaultMediaSessionTest, PlaybackControllerTest, QualityControllerTest.</note-5>
+        <note-6>2026-12-02 (GSD Phase 11, plan 11-02): LiveSessionSupervisor.commandPort(transport) returns SupervisorCommandPort implementing CommandLinkPort (sendIoCtrl, ioCtrlReplies, isLive, bigEndian) for M-CAMERA-CMD and M-UI-LIVEVIEW.</note-6>
       </notes>
     </M-LIVE-SESSION>
 
