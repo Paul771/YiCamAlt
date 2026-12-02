@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-current_phase: 09
-current_phase_name: Локальные уведомления о событиях
+current_phase: 10
+current_phase_name: Grid 2×2 (мультикамерный обзор)
 status: ready
-stopped_at: Completed 08-05-PLAN.md (Phase 08 complete)
-last_updated: "2026-11-30T20:17:00Z"
-last_activity: 2026-11-30
-last_activity_desc: Phase 08 plan 08-05 (Mi 9 device verification + GRACE sync) completed
-state_head: add1eea
+stopped_at: Completed 09-04-PLAN.md (Phase 09 complete)
+last_updated: "2026-12-02T17:43:00Z"
+last_activity: 2026-12-02
+last_activity_desc: Phase 09 plan 09-04 (Mi 9 device verification + GRACE sync) completed
+state_head: ff78ab1
 progress:
   total_phases: 7
-  completed_phases: 1
-  total_plans: 5
-  completed_plans: 5
+  completed_phases: 2
+  total_plans: 4
+  completed_plans: 4
 ---
 
 # Project State
@@ -24,16 +24,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Phase 09 — Локальные уведомления о событиях
+**Current focus:** Phase 10 — Grid 2×2 (мультикамерный обзор)
 
 ## Current Position
 
-Phase: 09 (Локальные уведомления о событиях) — READY TO PLAN
+Phase: 10 (Grid 2×2 (мультикамерный обзор)) — READY TO PLAN
 Plan: 0 of TBD
-Status: Phase 08 complete (8/8 device drills passed on Mi 9); ready for Phase 09
-Last activity: 2026-11-30 — plan 08-05 completed
+Status: Phase 09 complete (5/5 device drills passed on Mi 9); ready for Phase 10
+Last activity: 2026-12-02 — plan 09-04 completed
 
-Progress: [█░░░░░░░░░] 14%
+Progress: [███░░░░░░░] 29%
 
 ## Performance Metrics
 

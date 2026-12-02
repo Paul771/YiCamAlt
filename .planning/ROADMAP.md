@@ -16,7 +16,7 @@ Milestone v1.1 «Управление камерой и медиа» довод�
 - Decimal phases (N.1, N.2): срочные вставки через `/gsd-phase --insert`, между соседними integer-фазами
 
 - [x] **Phase 8: Запись live-стрима в MP4** - Кнопка/индикатор REC, MediaMuxer, файл в Movies/YiCamAlt, один файл на генерацию; threading-аддендум конвейера (completed 2026-11-30)
-- [ ] **Phase 9: Локальные уведомления о событиях** - WorkManager 2.9.1 polling ≥15 мин, per-camera тумблеры и тихие часы, MIUI-онбординг; техдолг EventMediaFiles.wipeAll
+- [x] **Phase 9: Локальные уведомления о событиях** - WorkManager 2.9.1 polling ≥15 мин, per-camera тумблеры и тихие часы, MIUI-онбординг; техдолг EventMediaFiles.wipeAll (completed 2026-12-02)
 - [ ] **Phase 10: Grid 2×2 (мультикамерный обзор)** - До 4 камер одновременно, caps-probe деградация, одна активная аудио-плитка; Robolectric-тесты ViewModel
 - [ ] **Phase 11: Командный канал (RE) + PTZ и настройки камеры** - Один mitm/pcap/dex-захват → PTZ-джойстик и IR/LED по реальному протоколу; `v8/device/control` подтверждается или удаляется
 - [ ] **Phase 12: Talk-back (двусторонний звук)** - Push-to-talk half-duplex с приглушением downlink, RECORD_AUDIO flow; потребляет захват Phase 11
@@ -59,20 +59,20 @@ Plans:
   3. Тап по уведомлению открывает приложение сразу на ленте событий
   4. Первый запуск ведёт пользователя по настройкам MIUI (автозапуск/батарея), а состояние фонового опроса видно в приложении
   5. Очистка медиа-кэша событий проверяет результат deleteRecursively() и явным логом сообщает о неудачных удалениях вместо молчаливого игнора (видно в diag-логе)
-**Plans**: 4 plans
+**Plans**: 4/4 plans executed (completed 2026-12-02)
 
 Plans:
 **Wave 1**
-- [ ] 09-01-PLAN.md — Vertical tracer slice: WorkManager 2.9.1 + Hilt-Work + EventPollWorker + EventNotifier + EventDao.since + DEBT-01 (EventMediaFiles.wipeAll)
+- [x] 09-01-PLAN.md — Vertical tracer slice: WorkManager 2.9.1 + Hilt-Work + EventPollWorker + EventNotifier + EventDao.since + DEBT-01 (EventMediaFiles.wipeAll)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 09-02-PLAN.md — NotificationPolicy (per-camera + quiet hours), value-free deep-link (NOTF-04), and Settings UI (NOTF-03)
+- [x] 09-02-PLAN.md — NotificationPolicy (per-camera + quiet hours), value-free deep-link (NOTF-04), and Settings UI (NOTF-03)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 09-03-PLAN.md — MIUI autostart/battery onboarding + POST_NOTIFICATIONS runtime permission (NOTF-05)
+- [x] 09-03-PLAN.md — MIUI autostart/battery onboarding + POST_NOTIFICATIONS runtime permission (NOTF-05)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 09-04-PLAN.md — GRACE docs sync (knowledge-graph, development-plan, verification-plan, PROJECT_STATUS) + Mi 9 device verification (09-DEVICE-VERIFICATION.md)
+- [x] 09-04-PLAN.md — GRACE docs sync (knowledge-graph, development-plan, verification-plan, PROJECT_STATUS) + Mi 9 device verification (09-DEVICE-VERIFICATION.md)
 **UI hint**: yes
 
 ### Phase 10: Grid 2×2 (мультикамерный обзор)

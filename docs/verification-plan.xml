@@ -1095,7 +1095,7 @@
       <autonomy-score commands="fast" scenarios="both" markers="observable" followup="present" rating="partial" />
     </V-M-EVENT-PLAYBACK>
 
-    <V-M-PUSH MODULE="M-PUSH" PRIORITY="high" STATUS="in-progress">
+    <V-M-PUSH MODULE="M-PUSH" PRIORITY="high" STATUS="passed">
       <test-files>
         <file>app/src/test/java/com/yicamalt/push/EventPollWorkerTest.kt</file>
         <file>app/src/test/java/com/yicamalt/push/NotificationPolicyTest.kt</file>
@@ -1588,7 +1588,7 @@
       <autonomy-score commands="emulator" scenarios="both" markers="observable" followup="present" rating="ready" />
     </V-M-UI-LOGIN>
 
-    <V-M-ONBOARDING MODULE="M-ONBOARDING" PRIORITY="medium" STATUS="in-progress">
+    <V-M-ONBOARDING MODULE="M-ONBOARDING" PRIORITY="medium" STATUS="passed">
       <test-files>
         <file>app/src/test/java/com/yicamalt/ui/onboarding/MiuiIntentHelperTest.kt</file>
         <file>app/src/test/java/com/yicamalt/ui/settings/SettingsViewModelTest.kt</file>

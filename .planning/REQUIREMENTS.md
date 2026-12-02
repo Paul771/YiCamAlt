@@ -31,10 +31,10 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### Notifications (уведомления о событиях)
 
-- [ ] **NOTF-02**: User receives a local notification when a new cloud event arrives (periodic local polling ≥15 min, no vendor push)
-- [ ] **NOTF-03**: User can toggle event notifications per camera and configure quiet hours
-- [ ] **NOTF-04**: Tapping a notification opens the app on the events feed
-- [ ] **NOTF-05**: First-run guidance explains the MIUI autostart/battery settings required for reliable background polling
+- [x] **NOTF-02**: User receives a local notification when a new cloud event arrives (periodic local polling ≥15 min, no vendor push)
+- [x] **NOTF-03**: User can toggle event notifications per camera and configure quiet hours
+- [x] **NOTF-04**: Tapping a notification opens the app on the events feed
+- [x] **NOTF-05**: First-run guidance explains the MIUI autostart/battery settings required for reliable background polling
 
 ### RTSP sources (телефон / внешние камеры — Variant A)
 
@@ -49,7 +49,7 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### Tech debt (попутно в фазах)
 
-- [ ] **DEBT-01**: EventMediaFiles.wipeAll validates deleteRecursively() results and reports failures instead of ignoring them
+- [x] **DEBT-01**: EventMediaFiles.wipeAll validates deleteRecursively() results and reports failures instead of ignoring them
 - [ ] **DEBT-02**: Grid/ViewModel logic carries Robolectric unit tests to reduce device-only iteration cycles
 
 ## v2 Requirements
