@@ -51,7 +51,8 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.9.0 - GSD plan 05-02: EventCacheCleaner injected; every wipe (logout, start-up purge, no cameras)
+//   LAST_CHANGE: v0.10.0 - GSD plan 11-02 (CTRL-03): propagate ptzSupported from DeviceRecord to CameraInfo, P2pCredentials, and CameraEntity.
+//   PREVIOUS: v0.9.0 - GSD plan 05-02: EventCacheCleaner injected; every wipe (logout, start-up purge, no cameras)
 //     also wipes the alert cache, inside writeLock, under runCatching so a Room failure cannot block the credential wipe.
 //   PREV_CHANGE: v0.8.0 - Phase 2 review MED-4: refreshCredentials (one list refresh, errors swallowed and logged
 //     by class name only, stored value returned) for the single WRONG_PASSWORD retry of the live screen.
@@ -158,6 +159,7 @@ class CameraRegistry @Inject constructor(
                     streamUrl = null,
                     transport = creds.transport,
                     shared = record.shared,
+                    ptzSupported = record.ptzSupported,
                 )
             }
             synchronized(writeLock) {
@@ -299,6 +301,7 @@ class CameraRegistry @Inject constructor(
                 wakeup = record.wakeup,
                 needsPincode = record.hasPincode,
                 transportVerified = decision.verified,
+                ptzSupported = record.ptzSupported,
             )
         }
         Timber.d(
@@ -513,8 +516,8 @@ class CameraRegistry @Inject constructor(
     }
 
     private fun CameraEntity.toInfo(): CameraInfo =
-        CameraInfo(device_id, name, model, online, stream_url, TransportType.fromStorage(transport), shared)
+        CameraInfo(device_id, name, model, online, stream_url, TransportType.fromStorage(transport), shared, ptz_supported)
 
     private fun CameraInfo.toEntity(now: Long): CameraEntity =
-        CameraEntity(deviceId, name, model, online, streamUrl, now, now, transport.name, shared)
+        CameraEntity(deviceId, name, model, online, streamUrl, now, now, transport.name, shared, ptzSupported)
 }

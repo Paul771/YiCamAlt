@@ -25,7 +25,8 @@ import kotlinx.serialization.json.JsonPrimitive
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - CameraInfo gains transport (TransportType, default UNKNOWN) and shared (default
+//   LAST_CHANGE: v0.4.0 - GSD plan 11-02 (CTRL-03): CameraInfo gains ptzSupported (default false).
+//   PREVIOUS: v0.3.0 - CameraInfo gains transport (TransportType, default UNKNOWN) and shared (default
 //     false); defaults keep existing call sites compiling (plan 01-09). Credentials never go here.
 //   PREV_CHANGE: v0.2.0 - the key "type" is no longer a model key (it is the transport discriminator);
 //     "uid" is the first id key (probe 2026-10-11: the cloud uid is the cache key); helpers made
@@ -43,6 +44,7 @@ data class CameraInfo(
     val streamUrl: String?,
     val transport: TransportType = TransportType.UNKNOWN,
     val shared: Boolean = false,
+    val ptzSupported: Boolean = false,
 )
 
 /** Shape-tolerant device-list parser. Accepts data as an array of camera objects OR an

@@ -1,9 +1,9 @@
 // FILE: CameraCommandModuleTest.kt
-// VERSION: 0.1.1
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
-//   PURPOSE: Verify M-CAMERA-CMD: PTZ normalization, offline/unsupported gating, dispatch payloads.
-//   SCOPE: success + failure scenarios for V-M-CAMERA-CMD; trace marker assertions.
-//   DEPENDS: M-CAMERA-CMD, TestInfrastructure
+//   PURPOSE: Verify M-CAMERA-CMD: PTZ normalization, offline/unsupported/disconnected gating, P2P IOCTRL dispatch payloads, and log redaction.
+//   SCOPE: success + failure scenarios for V-M-CAMERA-CMD over CommandLinkPort; trace marker + RedactionScanner assertions.
+//   DEPENDS: M-CAMERA-CMD, M-LIVE-SESSION (CommandLinkPort), TestInfrastructure
 //   LINKS: V-M-CAMERA-CMD
 //   ROLE: TEST
 //   MAP_MODE: LOCALS
@@ -12,15 +12,30 @@ package com.yicamalt.camera
 
 import com.yicamalt.database.CameraDao
 import com.yicamalt.database.CameraEntity
+import com.yicamalt.live.CommandLinkPort
+import com.yicamalt.stream.LinkIoCtrlReply
+import com.yicamalt.test.RedactionScanner
 import com.yicamalt.test.TraceRecorder
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+
+// START_MODULE_MAP
+//   CmdDaoFake - in-memory CameraDao fake mirroring Room REPLACE-on-PK.
+//   FakeCommandPort - CommandLinkPort fake capturing sent IOCTRL (type, payload) frames.
+//   CameraCommandModuleTest - unit tests for CameraCommandService over P2P CommandLinkPort.
+// END_MODULE_MAP
+
+// START_CHANGE_SUMMARY
+//   LAST_CHANGE: v0.2.0 - GSD plan 11-02 (CTRL-06): migrated from deleted FakeTransport/CommandPayload to FakeCommandPort (CommandLinkPort).
+// END_CHANGE_SUMMARY
 
 /** In-memory CameraDao fake mirroring Room REPLACE-on-PK. */
 private class CmdDaoFake : CameraDao() {
@@ -35,58 +50,72 @@ private class CmdDaoFake : CameraDao() {
     }
 }
 
-/** Captures payloads instead of hitting the network. */
-private class FakeTransport : CommandTransport {
-    val sent = mutableListOf<CommandPayload>()
+/** Captures IOCTRL frames instead of hitting a live P2P link. */
+private class FakeCommandPort(
+    override val transport: TransportType = TransportType.TNP,
+) : CommandLinkPort {
+    val sent = mutableListOf<Pair<Int, ByteArray>>()
+    var live = true
     var ack = true
-    override suspend fun send(payload: CommandPayload): Boolean {
-        sent += payload
+    override val bigEndian: Boolean get() = transport == TransportType.TNP
+    override val ioCtrlReplies: Flow<LinkIoCtrlReply> = emptyFlow()
+    override fun isLive(): Boolean = live
+    override fun sendIoCtrl(type: Int, payload: ByteArray): Boolean {
+        sent += type to payload
         return ack
     }
+    override fun nextUseCount(): Int? = 1
 }
 
 class CameraCommandModuleTest {
 
     private val recorder = TraceRecorder()
     private val dao = CmdDaoFake()
-    private val transport = FakeTransport()
+    private val port = FakeCommandPort(TransportType.TNP)
     private lateinit var service: CameraCommandService
 
     @BeforeEach fun setUp() {
         recorder.plant()
-        service = CameraCommandService(dao, transport)
-        dao.insertCamera(CameraEntity("dome-1", "Living Room", "YI_DOME", true, "https://s/dome-1", 0, 0))
-        dao.insertCamera(CameraEntity("bulb-1", "Hall", "YI_BULB", true, null, 0, 0))
-        dao.insertCamera(CameraEntity("off-1", "Yard", "YI_DOME", false, null, 0, 0))
+        service = CameraCommandService(dao, port)
+        dao.insertCamera(CameraEntity("dome-1", "Living Room", "YI_DOME", true, null, 0, 0, ptz_supported = true))
+        dao.insertCamera(CameraEntity("bulb-1", "Hall", "YI_BULB", true, null, 0, 0, ptz_supported = false))
+        dao.insertCamera(CameraEntity("off-1", "Yard", "YI_DOME", false, null, 0, 0, ptz_supported = true))
     }
 
     @AfterEach fun tearDown() { recorder.unplant() }
 
     @Test
-    fun `scenario_1 PTZ command normalized and delivered`() {
-        runBlocking { service.sendPTZ("dome-1", 1f, -0.5f) }
-        assertEquals(1, transport.sent.size)
-        val payload = transport.sent.first()
-        assertEquals("dome-1", payload.device_id)
-        assertEquals("ptz", payload.command)
-        assertEquals("90", payload.params["pan"])
-        assertEquals("-45", payload.params["tilt"])
+    fun `scenario_1 PTZ command encoded as TNP IOCTRL 16402 and delivered`() {
+        runBlocking { service.sendPTZ("dome-1", 1f, 0f) }
+        assertEquals(1, port.sent.size)
+        val (type, payload) = port.sent.first()
+        assertEquals(CameraControlCodec.IOCTRL_PTZ_MOVE, type)
+        assertArrayEquals(
+            byteArrayOf(0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00), // RIGHT = 4 (BE)
+            payload,
+        )
         recorder.assertMarkerAppeared("BLOCK_VALIDATE_COMMAND")
         recorder.assertMarkerAppeared("BLOCK_SEND_COMMAND")
     }
 
     @Test
-    fun `scenario_1b zero joystick yields zero angles`() {
+    fun `scenario_1b zero joystick yields PTZ stop 16403`() {
         runBlocking { service.sendPTZ("dome-1", 0f, 0f) }
-        assertEquals("0", transport.sent.first().params["pan"])
-        assertEquals("0", transport.sent.first().params["tilt"])
+        val (type, payload) = port.sent.first()
+        assertEquals(CameraControlCodec.IOCTRL_PTZ_STOP, type)
+        assertArrayEquals(ByteArray(4), payload)
     }
 
     @Test
-    fun `scenario_2 IR toggle delivered with enabled flag`() {
-        runBlocking { service.toggleIR("dome-1", true) }
-        assertEquals("ir", transport.sent.first().command)
-        assertEquals("true", transport.sent.first().params["enabled"])
+    fun `scenario_2 IR and Status LED toggle delivered via IOCTRL`() {
+        runBlocking {
+            service.toggleIR("dome-1", true)
+            service.setStatusLed("dome-1", false)
+        }
+        assertEquals(2, port.sent.size)
+        assertEquals(CameraControlCodec.IOCTRL_SET_IR_MODE, port.sent[0].first)
+        assertEquals(CameraControlCodec.IOCTRL_SET_STATUS_LED, port.sent[1].first)
+        assertArrayEquals(byteArrayOf(0x00, 0x00, 0x00, 0x01), port.sent[1].second)
     }
 
     @Test
@@ -94,7 +123,7 @@ class CameraCommandModuleTest {
         assertThrows(CameraCommandError.UnsupportedModel::class.java) {
             runBlocking { service.sendPTZ("bulb-1", 0.5f, 0.5f) }
         }
-        assertTrue(transport.sent.isEmpty(), "no transport call must happen for unsupported model")
+        assertTrue(port.sent.isEmpty(), "no IOCTRL call must happen for unsupported model")
     }
 
     @Test
@@ -102,21 +131,28 @@ class CameraCommandModuleTest {
         assertThrows(CameraCommandError.CameraOffline::class.java) {
             runBlocking { service.toggleIR("off-1", true) }
         }
-        assertTrue(transport.sent.isEmpty())
+        assertTrue(port.sent.isEmpty())
     }
 
     @Test
-    fun `scenario_5 transport rejection maps to SendFailed`() {
-        transport.ack = false
+    fun `scenario_5 port rejection maps to SendFailed and unsupported op maps to Unsupported`() {
+        port.ack = false
         assertThrows(CameraCommandError.SendFailed::class.java) {
+            runBlocking { service.setStatusLed("dome-1", true) }
+        }
+        assertThrows(CameraCommandError.Unsupported::class.java) {
             runBlocking { service.capturePhoto("dome-1") }
         }
     }
 
     @Test
-    fun `scenario_6 unknown device maps to UnsupportedModel`() {
+    fun `scenario_6 unknown device maps to UnsupportedModel and disconnected port maps to NotConnected`() {
         assertThrows(CameraCommandError.UnsupportedModel::class.java) {
-            runBlocking { service.setRecordingMode("ghost-1", true) }
+            runBlocking { service.setIrMode("ghost-1", IrMode.AUTO) }
+        }
+        port.live = false
+        assertThrows(CameraCommandError.NotConnected::class.java) {
+            runBlocking { service.setIrMode("dome-1", IrMode.AUTO) }
         }
     }
 
@@ -128,23 +164,16 @@ class CameraCommandModuleTest {
     }
 
     @Test
-    fun `redaction no device names leak into command logs`() {
-        val red = com.yicamalt.test.RedactionScanner()
-        runBlocking { service.sendPTZ("dome-1", 1f, 1f) }
-        red.assertClean(recorder.bufferText(), extraLiterals = listOf("Living Room"))
-    }
-
-    @Test
-    fun `redaction no device serial leaks into command logs`() {
+    fun `redaction no device names or serials leak into command logs`() {
         val serial = "9876543210123"
-        dao.insertCamera(CameraEntity(serial, "Garage", "YI_DOME", true, null, 0, 0))
+        dao.insertCamera(CameraEntity(serial, "Garage", "YI_DOME", true, null, 0, 0, ptz_supported = true))
         runBlocking {
+            service.sendPTZ("dome-1", 1f, 1f)
             service.sendPTZ(serial, 0.5f, 0.5f)
             service.toggleIR(serial, true)
         }
-        assertEquals(serial, transport.sent.first().device_id, "payload still carries the device id")
         recorder.assertMarkerAppeared("BLOCK_VALIDATE_COMMAND")
         recorder.assertMarkerAppeared("BLOCK_SEND_COMMAND")
-        com.yicamalt.test.RedactionScanner().assertClean(recorder.bufferText(), extraLiterals = listOf(serial))
+        RedactionScanner().assertClean(recorder.bufferText(), extraLiterals = listOf("Living Room", "Garage", serial))
     }
 }

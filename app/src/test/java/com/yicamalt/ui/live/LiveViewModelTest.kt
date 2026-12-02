@@ -21,6 +21,8 @@ import android.view.Surface
 import com.yicamalt.archive.SdFixtures
 import com.yicamalt.archive.SdFixtures.utc
 import com.yicamalt.archive.SdTime
+import com.yicamalt.camera.CameraControlCodec
+import com.yicamalt.camera.IrMode
 import com.yicamalt.camera.TransportType
 import com.yicamalt.live.ErrorClass
 import com.yicamalt.live.FAKE_REC_URI
@@ -80,6 +82,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -106,7 +109,9 @@ import java.time.ZoneOffset
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 08-03 Task 2: recording suite added (START_BLOCK_RECORDING_TESTS): the VM
+//   LAST_CHANGE: v0.5.0 - GSD plan 11-02 Task 3: added START_BLOCK_CAMERA_CONTROL_TESTS (ptzSupported gating,
+//     PTZ drag throttling, guaranteed PTZ_STOP on release & onStop, IR 3-state, Status LED toggle, 817 sync, RedactionScanner).
+//   PREVIOUS: v0.4.0 - GSD plan 08-03 Task 2: recording suite added (START_BLOCK_RECORDING_TESTS): the VM
 //     constructor gained the RecordingStore (fake supplied by newVm), FakeLiveEnvironment overrides the recording
 //     factories and freeBytes, and every test scans logs for the fake recording uri (FAKE_REC_URI, redaction).
 //   PREVIOUS: v0.3.1 - GSD plan 07-04: update day actions test to verify future days are ignored and past days selectable.
@@ -1049,4 +1054,101 @@ class LiveViewModelTest {
         scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(FAKE_REC_URI))
     }
     // END_BLOCK_RECORDING_TESTS
+
+    // START_BLOCK_CAMERA_CONTROL_TESTS
+    @Test
+    fun `ptzSupported propagates from credentials and gates PTZ drag`() = vmTest {
+        creds.stored = liveCreds(transport = TransportType.TNP).copy(ptzSupported = false)
+        val v = liveVm()
+        assertFalse(v.snap().ptzSupported)
+        v.onPtzDrag(1f, 0f)
+        v.onPtzRelease()
+        assertTrue(link.sentIoCtrl.none { it.first == CameraControlCodec.IOCTRL_PTZ_MOVE || it.first == CameraControlCodec.IOCTRL_PTZ_STOP })
+
+        v.closeScreen()
+        creds.stored = liveCreds(transport = TransportType.TNP).copy(ptzSupported = true)
+        v.open(LIVE_DEVICE_ID, "Купол")
+        runCurrent()
+        link.flow.value = LinkState.Streaming(tnpLan, authOk = true)
+        runCurrent()
+        assertTrue(v.snap().ptzSupported)
+    }
+
+    @Test
+    fun `PTZ drag throttles rapid same-direction moves and onPtzRelease always sends PTZ_STOP`() = vmTest {
+        creds.stored = liveCreds(transport = TransportType.TNP).copy(ptzSupported = true)
+        val v = liveVm()
+
+        // First drag sends immediately (RIGHT)
+        v.onPtzDrag(1f, 0f)
+        // Rapid same-direction drags within 120 ms coalesce into pending throttle
+        advance(30)
+        v.onPtzDrag(0.9f, 0.05f)
+        advance(30)
+        v.onPtzDrag(0.8f, 0f)
+        assertEquals(1, link.sentIoCtrl.count { it.first == CameraControlCodec.IOCTRL_PTZ_MOVE })
+
+        // Direction-bucket change (UP) sends immediately, bypassing throttle
+        v.onPtzDrag(0f, 1f)
+        assertEquals(2, link.sentIoCtrl.count { it.first == CameraControlCodec.IOCTRL_PTZ_MOVE })
+
+        // Releasing cancels any pending throttle job and immediately sends PTZ_STOP (16403)
+        v.onPtzRelease()
+        advance(200)
+        assertEquals(2, link.sentIoCtrl.count { it.first == CameraControlCodec.IOCTRL_PTZ_MOVE })
+        val stops = link.sentIoCtrl.filter { it.first == CameraControlCodec.IOCTRL_PTZ_STOP }
+        assertEquals(1, stops.size)
+        assertArrayEquals(ByteArray(4), stops.single().second)
+        scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(LIVE_DEVICE_ID) + LIVE_SECRETS)
+    }
+
+    @Test
+    fun `onStop sends PTZ_STOP before stopping supervisor when PTZ is active`() = vmTest {
+        creds.stored = liveCreds(transport = TransportType.TNP).copy(ptzSupported = true)
+        val v = liveVm()
+
+        v.onPtzDrag(0f, -1f)
+        v.onStop()
+        runCurrent()
+        assertTrue(link.sentIoCtrl.any { it.first == CameraControlCodec.IOCTRL_PTZ_STOP })
+        recorder.assertMarkerAppeared("BLOCK_PTZ_STOP")
+    }
+
+    @Test
+    fun `setIrMode and setStatusLed dispatch IOCTRLs and sync from 817 and acks`() = vmTest {
+        val v = liveVm()
+
+        // Sync initial state from 817 (day_night_mode=3 ON, close_light=1 LED OFF)
+        val devInfo = ByteArray(56).apply {
+            this[10] = 3 // ON
+            this[49] = 1 // LED OFF
+        }
+        link.replies.tryEmit(LinkIoCtrlReply(CameraControlCodec.IOCTRL_DEVINFO_RESP, devInfo))
+        runCurrent()
+        assertEquals(IrMode.ON, v.snap().irMode)
+        assertFalse(v.snap().statusLedEnabled)
+
+        // Switch IR to OFF (4897) and ack (4898)
+        v.setIrMode(IrMode.OFF)
+        assertEquals(IrMode.OFF, v.snap().irMode)
+        assertTrue(v.snap().settingsBusy)
+        link.replies.tryEmit(LinkIoCtrlReply(CameraControlCodec.IOCTRL_SET_IR_MODE_RESP, ByteArray(4)))
+        runCurrent()
+        assertFalse(v.snap().settingsBusy)
+
+        // Switch Status LED to ON (4869) and ack (4877)
+        v.setStatusLed(true)
+        assertTrue(v.snap().statusLedEnabled)
+        assertTrue(v.snap().settingsBusy)
+        link.replies.tryEmit(LinkIoCtrlReply(CameraControlCodec.IOCTRL_SET_STATUS_LED_RESP, ByteArray(4)))
+        runCurrent()
+        assertFalse(v.snap().settingsBusy)
+
+        assertTrue(link.sentIoCtrl.any { it.first == CameraControlCodec.IOCTRL_SET_IR_MODE })
+        assertTrue(link.sentIoCtrl.any { it.first == CameraControlCodec.IOCTRL_SET_STATUS_LED })
+        recorder.assertMarkerAppeared("BLOCK_SET_IR_MODE")
+        recorder.assertMarkerAppeared("BLOCK_SET_STATUS_LED")
+        scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(LIVE_DEVICE_ID) + LIVE_SECRETS)
+    }
+    // END_BLOCK_CAMERA_CONTROL_TESTS
 }

@@ -19,7 +19,8 @@ import androidx.room.PrimaryKey
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 01-12 (CAM-03, SEC-04): row v2 adds transport (TransportType name) and shared.
+//   LAST_CHANGE: v0.3.0 - GSD plan 11-02 (CTRL-03): row v4 adds ptz_supported (Boolean, default false).
+//   PREVIOUS: v0.2.0 - GSD plan 01-12 (CAM-03, SEC-04): row v2 adds transport (TransportType name) and shared.
 //     INVARIANT: no secret column is ever added here. device_id stays the cloud uid: an identifier, not a
 //     credential; the DB is app-private and the value is never logged or rendered.
 // END_CHANGE_SUMMARY
@@ -35,4 +36,5 @@ data class CameraEntity(
     val cached_at: Long,
     val transport: String = "UNKNOWN",
     val shared: Boolean = false,
+    val ptz_supported: Boolean = false,
 )

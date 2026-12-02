@@ -23,7 +23,11 @@ import android.view.Surface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yicamalt.archive.SdTime
+import com.yicamalt.camera.CameraControlCodec
+import com.yicamalt.camera.IrMode
+import com.yicamalt.camera.PtzDirection
 import com.yicamalt.camera.TransportType
+import com.yicamalt.live.CommandLinkPort
 import com.yicamalt.live.DefaultMediaSession
 import com.yicamalt.live.ErrorClass
 import com.yicamalt.live.LiveSessionSupervisor
@@ -61,6 +65,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -91,13 +96,17 @@ import javax.inject.Inject
 //     never logged, T-8-06).
 //   LiveViewTexts - Russian badge, snapshot and recording (REC_*) texts.
 //   LiveViewModel - open / closeScreen / onStop / onStart / connect / retry / toggleMute / toggleQuality /
-//     toggleRecording (D-01..D-05 wiring) / toggleDebug / attachSurface / detachSurface / saveSnapshot; archive
-//     StateFlow + archiveSeek / archiveTogglePause / archiveGoLive / archiveRetry / archiveOpenDays /
+//     toggleRecording (D-01..D-05 wiring) / toggleDebug / attachSurface / detachSurface / saveSnapshot;
+//     onPtzDrag / onPtzRelease / setIrMode / setStatusLed (Phase 11 CTRL-03..CTRL-05);
+//     archive StateFlow + archiveSeek / archiveTogglePause / archiveGoLive / archiveRetry / archiveOpenDays /
 //     archiveCloseDays / archiveSelectDay; openAt (event -> SD jump, EVT-04).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.5.0 - GSD plan 08-03 Task 2: recording wired end-to-end at the ViewModel layer (REC-01/REC-02).
+//   LAST_CHANGE: v0.6.0 - GSD plan 11-02 (CTRL-03..CTRL-05): wired CommandLinkPort per open(), throttled onPtzDrag,
+//     guaranteed onPtzRelease() (also on onStop/closeScreen), ptzSupported/irMode/statusLedEnabled/settingsBusy in
+//     LiveViewUi, setIrMode/setStatusLed dispatch, and 817/4898/4877 reply sync with value-free [LiveView][ctrl] logs.
+//   PREVIOUS: v0.5.0 - GSD plan 08-03 Task 2: recording wired end-to-end at the ViewModel layer (REC-01/REC-02).
 //     A RecordingStore is constructor-injected like SnapshotStore; per open(): recorder + passive taps from
 //     LiveEnvironment decorate the session sinks (DefaultMediaSession call site: video tap inner = the decoder
 //     output, audio tap inner = the AudioSwitch; the pipeline/session are untouched), one RecordingCoordinator in
@@ -199,6 +208,11 @@ data class LiveViewUi(
     // existing 1 s TICK refresh loop - no new timers.
     val recActive: Boolean,
     val recSeconds: Int,
+    // Phase 11 camera control (CTRL-03..CTRL-05)
+    val ptzSupported: Boolean = false,
+    val irMode: IrMode = IrMode.AUTO,
+    val statusLedEnabled: Boolean = true,
+    val settingsBusy: Boolean = false,
 )
 
 sealed interface LiveEvent {
@@ -310,6 +324,15 @@ class LiveViewModel @Inject constructor(
     private var streamingAtMs: Long? = null
     private var soundSeen = false
     private var lastBadgeText: String? = null
+    private var commandPort: CommandLinkPort? = null
+    private var ptzSupported = false
+    private var irMode = IrMode.AUTO
+    private var statusLedEnabled = true
+    private var settingsBusy = false
+    private var ptzActiveDirection = PtzDirection.STOP
+    private var ptzLastSentAtMs = Long.MIN_VALUE / 2
+    private var ptzPendingDirection: PtzDirection? = null
+    private var ptzThrottleJob: Job? = null
 
     // START_CONTRACT: open
     //   PURPOSE: Bind the screen to one camera and connect at once (auto-connect, D-04).
@@ -319,16 +342,21 @@ class LiveViewModel @Inject constructor(
     //     only; another camera = closeScreen() first; BLOCK_OPEN_LIVE log
     //   LINKS: M-LIVE-SESSION, LiveSessionSupervisor.start
     // END_CONTRACT: open
-    fun open(deviceId: String, title: String) {
+    fun open(deviceId: String, title: String, ptzSupported: Boolean? = null) {
         // START_BLOCK_OPEN_LIVE
         this.title = title
         if (supervisor != null && this.deviceId == deviceId) {
+            if (ptzSupported != null) this.ptzSupported = ptzSupported
             refresh()
             return
         }
         if (supervisor != null) closeScreen()
         this.deviceId = deviceId
         val c = credentials.credentialsFor(deviceId)
+        this.ptzSupported = ptzSupported ?: (c?.ptzSupported ?: false)
+        this.irMode = IrMode.AUTO
+        this.statusLedEnabled = true
+        this.settingsBusy = false
         transport = c?.transport
         muted = true
         audioSwitch.target = null
@@ -352,6 +380,12 @@ class LiveViewModel @Inject constructor(
         }
         val sup = LiveSessionSupervisor(deviceId, credentials, factory, sessions, network, scope, env.io, env::now)
         supervisor = sup
+        val port = sup.commandPort(c?.transport ?: TransportType.UNKNOWN)
+        commandPort = port
+        ptzActiveDirection = PtzDirection.STOP
+        ptzLastSentAtMs = Long.MIN_VALUE / 2
+        ptzPendingDirection = null
+        ptzThrottleJob = null
         val coord = ArchiveCoordinator(
             sup.archivePort(c?.transport ?: TransportType.UNKNOWN, c?.p2pEncrypt ?: false),
             c?.transport, scope, env::now, env::wallNow, env.zone(),
@@ -382,6 +416,7 @@ class LiveViewModel @Inject constructor(
         scope.launch { sup.state.collect { onSupervisorState(it) } }
         scope.launch { sup.qualityState.collect { refresh() } }
         scope.launch { sup.currentLinkState.collect { refresh() } }
+        scope.launch { port.ioCtrlReplies.collect { onCommandReply(it.type, it.payload, port.bigEndian) } }
         scope.launch { v.status.collect { refresh() } }
         scope.launch { v.videoSize.collect { refresh() } }
         scope.launch { v.resetEvents.collect { current?.resetPipeline() } }
@@ -437,6 +472,10 @@ class LiveViewModel @Inject constructor(
         // START_BLOCK_LIFECYCLE
         val sup = supervisor ?: return
         Timber.d("[LiveView][vm][BLOCK_LIFECYCLE] event=screen-left")
+        if (ptzActiveDirection != PtzDirection.STOP) onPtzRelease()
+        ptzThrottleJob?.cancel()
+        ptzThrottleJob = null
+        commandPort = null
         supervisor = null
         // D-03 screen-left: the coordinator auto-stops + finalizes; its teardown survives the scope cancellation
         // below (close() is ordered before sup.stop per the plan's BLOCK_LIFECYCLE shape).
@@ -472,6 +511,7 @@ class LiveViewModel @Inject constructor(
     fun onStop() {
         val sup = supervisor ?: return
         Timber.d("[LiveView][vm][BLOCK_LIFECYCLE] event=background")
+        if (ptzActiveDirection != PtzDirection.STOP) onPtzRelease()
         muteAndReleaseAudio()
         coordinator?.onBackground()
         sup.stop(REASON_BACKGROUND)
@@ -531,6 +571,151 @@ class LiveViewModel @Inject constructor(
         val out = audioSwitch.target
         audioSwitch.target = null
         out?.release()
+    }
+
+    // START_CONTRACT: onPtzDrag
+    //   PURPOSE: Pan/tilt the camera from normalized joystick (dx, dy) in [-1, 1], throttled to PTZ_THROTTLE_MS
+    //     or immediate on direction-bucket change so txQueue is never flooded (T-11-05).
+    //   INPUTS: { dx: Float - horizontal [-1..1]; dy: Float - vertical [-1..1] (+up, -down) }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: sends IOCTRL 16402 (or 16403 on deadzone) via CommandLinkPort; value-free BLOCK_PTZ_MOVE log
+    //   LINKS: CameraControlCodec, CommandLinkPort, T-11-05
+    // END_CONTRACT: onPtzDrag
+    fun onPtzDrag(dx: Float, dy: Float) {
+        // START_BLOCK_PTZ_MOVE
+        if (!ptzSupported) return
+        val port = commandPort ?: return
+        if (!port.isLive()) return
+        val dir = CameraControlCodec.directionFromJoystick(dx, dy)
+        if (dir == PtzDirection.STOP) {
+            if (ptzActiveDirection != PtzDirection.STOP) onPtzRelease()
+            return
+        }
+        val nowMs = env.now()
+        val elapsed = nowMs - ptzLastSentAtMs
+        if (dir != ptzActiveDirection || elapsed >= PTZ_THROTTLE_MS) {
+            ptzThrottleJob?.cancel()
+            ptzThrottleJob = null
+            ptzPendingDirection = null
+            sendPtzMove(port, dir, nowMs)
+        } else {
+            ptzPendingDirection = dir
+            if (ptzThrottleJob == null) {
+                val waitMs = (PTZ_THROTTLE_MS - elapsed).coerceAtLeast(1L)
+                ptzThrottleJob = openScope?.launch {
+                    delay(waitMs)
+                    ptzThrottleJob = null
+                    val pending = ptzPendingDirection ?: return@launch
+                    ptzPendingDirection = null
+                    val activePort = commandPort ?: return@launch
+                    if (ptzSupported && activePort.isLive()) {
+                        sendPtzMove(activePort, pending, env.now())
+                    }
+                }
+            }
+        }
+        // END_BLOCK_PTZ_MOVE
+    }
+
+    private fun sendPtzMove(port: CommandLinkPort, dir: PtzDirection, nowMs: Long) {
+        val frame = CameraControlCodec.ptzMove(dir, port.bigEndian)
+        val ok = port.sendIoCtrl(frame.type, frame.payload)
+        ptzActiveDirection = dir
+        ptzLastSentAtMs = nowMs
+        Timber.d("[LiveView][ctrl][BLOCK_PTZ_MOVE] dir=%s sent=%b", dir.name, ok)
+    }
+
+    // START_CONTRACT: onPtzRelease
+    //   PURPOSE: Immediately stop PTZ movement outside the drag throttle; cancels any pending throttle job.
+    //   INPUTS: none
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: cancels ptzThrottleJob; sends IOCTRL 16403 via CommandLinkPort; value-free BLOCK_PTZ_STOP log
+    //   LINKS: CameraControlCodec, CommandLinkPort, T-11-05
+    // END_CONTRACT: onPtzRelease
+    fun onPtzRelease() {
+        // START_BLOCK_PTZ_STOP
+        ptzThrottleJob?.cancel()
+        ptzThrottleJob = null
+        ptzPendingDirection = null
+        ptzActiveDirection = PtzDirection.STOP
+        if (!ptzSupported) return
+        val port = commandPort ?: return
+        if (!port.isLive()) return
+        val frame = CameraControlCodec.ptzStop()
+        val ok = port.sendIoCtrl(frame.type, frame.payload)
+        Timber.d("[LiveView][ctrl][BLOCK_PTZ_STOP] sent=%b", ok)
+        // END_BLOCK_PTZ_STOP
+    }
+
+    // START_CONTRACT: setIrMode
+    //   PURPOSE: Switch 3-state IR night-vision mode (AUTO / ON / OFF) via IOCTRL 4897 (CTRL-04).
+    //   INPUTS: { mode: IrMode }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates irMode/settingsBusy and dispatches IOCTRL 4897; value-free BLOCK_SET_IR_MODE log
+    //   LINKS: CameraControlCodec, CommandLinkPort
+    // END_CONTRACT: setIrMode
+    fun setIrMode(mode: IrMode) {
+        // START_BLOCK_SET_IR_MODE
+        val port = commandPort ?: return
+        if (!port.isLive()) return
+        val frame = CameraControlCodec.setIrMode(mode, port.bigEndian)
+        settingsBusy = true
+        val ok = port.sendIoCtrl(frame.type, frame.payload)
+        if (ok) {
+            irMode = mode
+        } else {
+            settingsBusy = false
+        }
+        Timber.d("[LiveView][ctrl][BLOCK_SET_IR_MODE] mode=%s sent=%b", mode.name, ok)
+        refresh()
+        // END_BLOCK_SET_IR_MODE
+    }
+
+    // START_CONTRACT: setStatusLed
+    //   PURPOSE: Toggle front camera status LED via IOCTRL 4869 (CTRL-05).
+    //   INPUTS: { enabled: Boolean - true = ON (0), false = OFF (1) }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates statusLedEnabled/settingsBusy and dispatches IOCTRL 4869; value-free BLOCK_SET_STATUS_LED log
+    //   LINKS: CameraControlCodec, CommandLinkPort
+    // END_CONTRACT: setStatusLed
+    fun setStatusLed(enabled: Boolean) {
+        // START_BLOCK_SET_STATUS_LED
+        val port = commandPort ?: return
+        if (!port.isLive()) return
+        val frame = CameraControlCodec.setStatusLed(enabled, port.bigEndian)
+        settingsBusy = true
+        val ok = port.sendIoCtrl(frame.type, frame.payload)
+        if (ok) {
+            statusLedEnabled = enabled
+        } else {
+            settingsBusy = false
+        }
+        Timber.d("[LiveView][ctrl][BLOCK_SET_STATUS_LED] enabled=%b sent=%b", enabled, ok)
+        refresh()
+        // END_BLOCK_SET_STATUS_LED
+    }
+
+    private fun onCommandReply(type: Int, payload: ByteArray, bigEndian: Boolean) {
+        when (type) {
+            CameraControlCodec.IOCTRL_DEVINFO_RESP -> {
+                val ctrl = CameraControlCodec.parseDevInfoControlState(payload) ?: return
+                ctrl.irMode?.let { irMode = it }
+                ctrl.statusLedEnabled?.let { statusLedEnabled = it }
+                Timber.d(
+                    "[LiveView][ctrl][BLOCK_SYNC_DEVINFO] ir=%s led=%s",
+                    ctrl.irMode?.name ?: "-",
+                    ctrl.statusLedEnabled?.toString() ?: "-",
+                )
+                refresh()
+            }
+            CameraControlCodec.IOCTRL_SET_IR_MODE_RESP,
+            CameraControlCodec.IOCTRL_SET_STATUS_LED_RESP -> {
+                val ok = CameraControlCodec.parseAckSuccess(payload, bigEndian)
+                settingsBusy = false
+                Timber.d("[LiveView][ctrl][BLOCK_CTRL_ACK] ioType=%d ok=%b", type, ok)
+                refresh()
+            }
+        }
     }
 
     // START_CONTRACT: toggleQuality
@@ -725,6 +910,10 @@ class LiveViewModel @Inject constructor(
             videoRendering = decoder is DecoderStatus.Rendering,
             recActive = recState is RecordingState.Recording,
             recSeconds = recSeconds,
+            ptzSupported = ptzSupported,
+            irMode = irMode,
+            statusLedEnabled = statusLedEnabled,
+            settingsBusy = settingsBusy,
         )
     }
 
@@ -814,6 +1003,7 @@ class LiveViewModel @Inject constructor(
 
     companion object {
         private const val TICK_MS = 1_000L
+        private const val PTZ_THROTTLE_MS = 120L
         private const val REASON_BACKGROUND = "background"
         private const val REASON_SCREEN_LEFT = "screen-left"
     }

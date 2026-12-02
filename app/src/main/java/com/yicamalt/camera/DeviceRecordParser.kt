@@ -26,7 +26,8 @@ import kotlinx.serialization.json.JsonPrimitive
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 02-01: parseTnpDid for the vendor transport rule (DID shape alone decides).
+//   LAST_CHANGE: v0.3.0 - GSD plan 11-02 (CTRL-03): DeviceRecord gains ptzSupported (from move_control / ptz keys with model fallback).
+//   PREVIOUS: v0.2.0 - GSD plan 02-01: parseTnpDid for the vendor transport rule (DID shape alone decides).
 //   PREV_CHANGE: v0.1.0 - Created (plan 01-07). Key provenance:
 //     MEASURED on the device (01-PROBE-RESULTS.md, 2026-10-11, names only): uid, did, type, password,
 //       name, model, online, hasPincode, ipcParam, category, share; ipcParam inner key p2p_encrypt;
@@ -55,10 +56,11 @@ internal data class DeviceRecord(
     val p2pEncrypt: Boolean,
     val wakeup: Boolean,
     val shared: Boolean,
+    val ptzSupported: Boolean = false,
 ) {
     override fun toString() =
         "DeviceRecord(type=$type, online=$online, shared=$shared, hasP2pId=${!p2pId.isNullOrBlank()}, " +
-            "hasPassword=${!passwordHex.isNullOrBlank()}, encrypt=$p2pEncrypt, wakeup=$wakeup, hasPincode=$hasPincode)"
+            "hasPassword=${!passwordHex.isNullOrBlank()}, encrypt=$p2pEncrypt, wakeup=$wakeup, hasPincode=$hasPincode, ptz=$ptzSupported)"
 }
 
 /** TNP (CS2 PPPP) connection credentials of one camera. */
@@ -80,6 +82,7 @@ internal object DeviceRecordParser {
     private val IPC_KEYS = listOf("ipcParam", "ipc_param")
     private val CATEGORY_KEYS = listOf("category")
     private val SHARE_KEYS = listOf("share")
+    private val PTZ_KEYS = listOf("move_control", "ptzSupported", "ptz_supported", "isSupportPtz", "ptz")
     private const val IPC_ENCRYPT = "p2p_encrypt"
     private const val IPC_WAKEUP = "wakeup"
 
@@ -101,11 +104,14 @@ internal object DeviceRecordParser {
         if (element == null || element is JsonNull) return emptyList()
         return CameraListParser.collectCameraObjects(element, depth = 0).mapNotNull { obj ->
             val uid = CameraListParser.firstString(obj, UID_KEYS) ?: return@mapNotNull null
+            val model = CameraListParser.firstString(obj, MODEL_KEYS).orEmpty()
             val ipc = ipcObject(obj)
+            val ptzExplicit = firstPrimitive(obj, PTZ_KEYS) ?: ipc?.let { firstPrimitive(it, PTZ_KEYS) }
+            val ptzSupported = ptzExplicit?.let { strictBool(it) } ?: supportsPtzModel(model)
             DeviceRecord(
                 cloudUid = uid,
                 name = CameraListParser.firstString(obj, NAME_KEYS).orEmpty(),
-                model = CameraListParser.firstString(obj, MODEL_KEYS).orEmpty(),
+                model = model,
                 online = CameraListParser.firstBool(obj, ONLINE_KEYS),
                 type = firstInt(obj, TYPE_KEYS),
                 // The display DID when present, else the cloud uid (TUTK rows carry no separate id).
@@ -116,6 +122,7 @@ internal object DeviceRecordParser {
                 p2pEncrypt = ipc?.get(IPC_ENCRYPT)?.let { strictBool(it as? JsonPrimitive) } ?: true,
                 wakeup = strictBool(ipc?.get(IPC_WAKEUP) as? JsonPrimitive),
                 shared = shared || isSharedRow(obj),
+                ptzSupported = ptzSupported,
             )
         }
         // END_BLOCK_PARSE_DEVICE_LIST
@@ -156,6 +163,12 @@ internal object DeviceRecordParser {
             ?: return null
         return firstTextIgnoreCase(obj, TNP_DID_KEYS)
     }
+
+    /** Model-name fallback when /v5/devices/list carries no explicit move_control/ptz capability flag. */
+    fun supportsPtzModel(model: String): Boolean =
+        model.contains("dome", ignoreCase = true) ||
+            model.contains("360", ignoreCase = true) ||
+            model.contains("ptz", ignoreCase = true)
 
     // START_BLOCK_FIELD_HELPERS
     /** ipcParam as an object, whether it arrived as an object or as a JSON-encoded string. */

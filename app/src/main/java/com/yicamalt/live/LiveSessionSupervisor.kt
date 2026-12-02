@@ -48,7 +48,7 @@ import timber.log.Timber
 
 // START_MODULE_MAP
 //   LiveSessionSupervisor - state / qualityState / currentLinkState; start, retry, stop, onForeground, setQuality;
-//     liveEpoch, ioCtrlReplies, setStreamMode, archivePort (internal accessors for SupervisorArchivePort);
+//     liveEpoch, ioCtrlReplies, setStreamMode, archivePort, commandPort (internal accessors for SupervisorArchivePort / SupervisorCommandPort);
 //     archiveStallCount - links closed by the ARCHIVE-mode stall watchdog so far (monotonic).
 //   LiveSessionSupervisor.Timing - backoff 2/5/10/20 s, 5 attempts, auth 2 s, kick 10 s, stall 10 s (archive 35 s),
 //     drain 5 s, ...
@@ -57,7 +57,8 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.1 - GSD plan 10-01: stop() updates _linkState to terminal after target.close() so
+//   LAST_CHANGE: v0.4.2 - GSD plan 11-02 Task 1: added commandPort(transport) returning SupervisorCommandPort.
+//   PREVIOUS: v0.4.1 - GSD plan 10-01: stop() updates _linkState to terminal after target.close() so
 //     currentLinkState reflects link drain for GridCoordinator.prepareHandoff().
 //   PREVIOUS: v0.4.0 - GSD plan 04-10 (W-2c): A link closed by the stall watchdog while the stream mode was
 //     ARCHIVE, and whose frames stopped growing less than healthyResetMs after it reached Streaming (lastGrowthAt -
@@ -280,6 +281,16 @@ class LiveSessionSupervisor(
     // END_CONTRACT: archivePort
     fun archivePort(transport: TransportType, encrypted: Boolean): ArchiveLinkPort =
         SupervisorArchivePort(this, transport, encrypted)
+
+    // START_CONTRACT: commandPort
+    //   PURPOSE: Narrow command-channel view of this supervisor's current session.
+    //   INPUTS: { transport: TransportType - camera transport }
+    //   OUTPUTS: { CommandLinkPort - SupervisorCommandPort }
+    //   SIDE_EFFECTS: none
+    //   LINKS: SupervisorCommandPort, M-CAMERA-CMD
+    // END_CONTRACT: commandPort
+    fun commandPort(transport: TransportType): CommandLinkPort =
+        SupervisorCommandPort(this, transport)
 
     internal fun liveLinkOrNull(): CameraLink? = liveLink
 

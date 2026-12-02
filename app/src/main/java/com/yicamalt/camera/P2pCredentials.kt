@@ -57,6 +57,7 @@ data class P2pCredentials(
     val wakeup: Boolean,
     val needsPincode: Boolean,
     val transportVerified: Boolean = false,
+    val ptzSupported: Boolean = false,
 ) {
     override fun toString(): String =
         "P2pCredentials(transport=$transport, hasP2pId=${p2pId.isNotBlank()}, hasPassword=${password != null}, " +

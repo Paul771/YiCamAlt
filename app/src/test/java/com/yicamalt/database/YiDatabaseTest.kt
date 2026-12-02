@@ -11,7 +11,8 @@
 package com.yicamalt.database
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.1 - Phase 09-04: add @Config(application = Application::class) so Robolectric does not
+//   LAST_CHANGE: v0.4.0 - GSD plan 11-02 (CTRL-03): schema v4 (cameras + ptz_supported).
+//   PREVIOUS: v0.3.1 - Phase 09-04: add @Config(application = Application::class) so Robolectric does not
 //     boot Hilt YiCamAltApp (which eagerly touches EncryptedAuthStore / AndroidKeyStore).
 //   PREV_CHANGE: v0.3.0 - GSD plan 05-02: schema v3 events (event_key, time_ms); feed order, thumb kept on upsert,
 //     clearOlderThan, events table has no URL / key column.
@@ -131,23 +132,25 @@ class YiDatabaseTest {
     }
 
     @Test
-    fun `scenario_4 schema is v3 and migration stays destructive`() {
-        // v3 = events re-keyed for v2/alert/list (v2 = cameras + transport, shared). fallbackToDestructiveMigration is configured in
+    fun `scenario_4 schema is v4 and migration stays destructive`() {
+        // v4 = cameras + ptz_supported (v3 = events re-keyed for v2/alert/list). fallbackToDestructiveMigration is configured in
         // DatabaseModule; the tables are a cache, so a wipe on upgrade is acceptable.
         val version = db.openHelper.writableDatabase.version
-        assertEquals(3, version)
+        assertEquals(4, version)
     }
 
     @Test
-    fun `scenario_6 transport and shared round trip and default safely`() {
-        db.cameraDao().insertCamera(camera("cam-1").copy(transport = "TNP", shared = true))
+    fun `scenario_6 transport shared and ptz_supported round trip and default safely`() {
+        db.cameraDao().insertCamera(camera("cam-1").copy(transport = "TNP", shared = true, ptz_supported = true))
         db.cameraDao().insertCamera(camera("cam-2"))
         val tnp = db.cameraDao().getById("cam-1")!!
         assertEquals("TNP", tnp.transport)
         assertTrue(tnp.shared)
+        assertTrue(tnp.ptz_supported)
         val plain = db.cameraDao().getById("cam-2")!!
         assertEquals("UNKNOWN", plain.transport)
         assertEquals(false, plain.shared)
+        assertEquals(false, plain.ptz_supported)
     }
 
     @Test
@@ -171,7 +174,7 @@ class YiDatabaseTest {
             while (c.moveToNext()) columns += c.getString(nameIdx)
         }
         assertEquals(
-            listOf("cached_at", "device_id", "last_seen", "model", "name", "online", "shared", "stream_url", "transport"),
+            listOf("cached_at", "device_id", "last_seen", "model", "name", "online", "ptz_supported", "shared", "stream_url", "transport"),
             columns.sorted(),
         )
     }

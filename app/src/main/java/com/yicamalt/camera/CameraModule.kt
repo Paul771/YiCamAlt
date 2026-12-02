@@ -20,13 +20,15 @@ import retrofit2.Retrofit
 import javax.inject.Singleton
 
 // START_MODULE_MAP
-//   CameraModule - provides YiCloudDeviceApi/CommandApi/CommandTransport from shared Retrofit.
+//   CameraModule - provides YiCloudDeviceApi from shared Retrofit.
 //   CameraBindsModule - binds CameraRegistry as CameraListPort / LogoutCleanup / P2pCredentialsSource and
 //     EncryptedP2pCredentialStore as P2pCredentialStore.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 02-01: binds CameraRegistry as P2pCredentialsSource (live screen credentials port).
+//   LAST_CHANGE: v0.5.0 - GSD plan 11-02 (CTRL-06): removed provideYiCloudCommandApi and provideCommandTransport
+//     (provisional cloud control endpoint confirmed absent; all PTZ/IR/LED commands route over P2P IOCTRL).
+//   PREVIOUS: v0.4.0 - GSD plan 02-01: binds CameraRegistry as P2pCredentialsSource (live screen credentials port).
 //   PREV_CHANGE: v0.3.0 - binds CameraRegistry as LogoutCleanup (synchronous logout wipe, SEC-04).
 //   PREV_CHANGE: v0.2.0 - GSD plan 01-12 (SEC-04): binds the encrypted store, the only durable home of P2P secrets.
 // END_CHANGE_SUMMARY
@@ -60,14 +62,4 @@ object CameraModule {
     @Singleton
     fun provideYiCloudDeviceApi(retrofit: Retrofit): YiCloudDeviceApi =
         retrofit.create(YiCloudDeviceApi::class.java)
-
-    @Provides
-    @Singleton
-    fun provideYiCloudCommandApi(retrofit: Retrofit): YiCloudCommandApi =
-        retrofit.create(YiCloudCommandApi::class.java)
-
-    @Provides
-    @Singleton
-    fun provideCommandTransport(api: YiCloudCommandApi): CommandTransport =
-        CommandTransportRetrofit(api)
 }

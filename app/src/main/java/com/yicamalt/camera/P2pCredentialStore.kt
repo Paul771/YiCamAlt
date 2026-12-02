@@ -78,6 +78,7 @@ internal object P2pCredentialsCodec {
         val wakeup: Boolean = false,
         val needsPincode: Boolean = false,
         val transportVerified: Boolean = false,
+        val ptzSupported: Boolean = false,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -95,6 +96,7 @@ internal object P2pCredentialsCodec {
             wakeup = c.wakeup,
             needsPincode = c.needsPincode,
             transportVerified = c.transportVerified,
+            ptzSupported = c.ptzSupported,
         ),
     )
 
@@ -126,6 +128,7 @@ internal object P2pCredentialsCodec {
             wakeup = stored.wakeup,
             needsPincode = stored.needsPincode,
             transportVerified = stored.transportVerified,
+            ptzSupported = stored.ptzSupported,
         )
     }
 }

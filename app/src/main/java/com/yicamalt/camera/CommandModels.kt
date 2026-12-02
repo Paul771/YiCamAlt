@@ -1,5 +1,5 @@
 // FILE: CommandModels.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Camera command model + pure PTZ normalization for M-CAMERA-CMD.
 //   SCOPE: CameraCommandType enum, CameraCommand payload, PtzNormalizer (joystick -> angles).
@@ -10,15 +10,18 @@
 // END_MODULE_CONTRACT
 package com.yicamalt.camera
 
-import kotlinx.serialization.Serializable
-
 // START_MODULE_MAP
-//   CameraCommandType - PTZ / IR / SOUND / CAPTURE / RECORDING.
+//   CameraCommandType - PTZ / IR / LED / SOUND / CAPTURE / RECORDING.
 //   CameraCommand - typed command value sent to a device.
 //   PtzNormalizer - maps joystick delta [-1..1] to pan/tilt degrees.
 // END_MODULE_MAP
 
-enum class CameraCommandType { PTZ, IR, SOUND, CAPTURE, RECORDING_MODE }
+// START_CHANGE_SUMMARY
+//   LAST_CHANGE: v0.2.0 - GSD plan 11-02 (CTRL-06): removed provisional CommandPayload (cloud control endpoint deleted);
+//     added STATUS_LED command type.
+// END_CHANGE_SUMMARY
+
+enum class CameraCommandType { PTZ, IR, STATUS_LED, SOUND, CAPTURE, RECORDING_MODE }
 
 /**
  * A normalized camera command.
@@ -41,11 +44,3 @@ object PtzNormalizer {
         return pan to tilt
     }
 }
-
-/** Wire payload for the (provisional) cloud command transport. */
-@Serializable
-data class CommandPayload(
-    val device_id: String,
-    val command: String,
-    val params: Map<String, String> = emptyMap(),
-)
