@@ -1,15 +1,16 @@
 // FILE: AppShellScreen.kt
-// VERSION: 0.6.0
+// VERSION: 0.7.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Top-level post-login shell: tab host (Cameras / Settings / Events) with session-aware header.
 //   SCOPE: renders active tab content; emits BLOCK_RENDER_SHELL / BLOCK_NAVIGATE_SCREEN markers.
 //     Tabs in order Камеры, Настройки, События (D-01; indices 0 / 1 unchanged). A camera row tap shows
 //     LiveViewScreen, a long press the debug LiveProbeScreen, in place of the tab content (bottom bar hidden) until
-//     back / tab switch / logout. On the Events tab a card tap shows ClipDialog over the list; its «Открыть запись на
-//     SD» opens LiveViewScreen of that camera with initialArchiveMs = event time (EVT-03, EVT-04). Shows
-//     MiuiOnboardingDialog once on first post-login entry until dismissed.
-//   DEPENDS: M-UI-SHELL, M-CAMERA-LIST, M-UI-SETTINGS, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-EVENTS, M-ONBOARDING, M-AUTH (logout via caller)
-//   LINKS: M-UI-SHELL, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-EVENTS, M-ONBOARDING, NOTF-05
+//     back / tab switch / logout. On the Cameras tab, TopAppBar GridView button opens GridScreen (2x2), and tapping
+//     a grid tile drains the grid before opening LiveViewScreen. On the Events tab a card tap shows ClipDialog over
+//     the list; its «Открыть запись на SD» opens LiveViewScreen of that camera with initialArchiveMs = event time
+//     (EVT-03, EVT-04). Shows MiuiOnboardingDialog once on first post-login entry until dismissed.
+//   DEPENDS: M-UI-SHELL, M-CAMERA-LIST, M-UI-SETTINGS, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-GRID, M-UI-EVENTS, M-ONBOARDING, M-AUTH (logout via caller)
+//   LINKS: M-UI-SHELL, M-UI-LIVEVIEW, M-UI-LIVE-PROBE, M-UI-GRID, M-UI-EVENTS, M-ONBOARDING, NOTF-05
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
 // END_MODULE_CONTRACT
@@ -28,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
@@ -47,6 +49,7 @@ import com.yicamalt.camera.CameraInfo
 import com.yicamalt.ui.events.ClipDialog
 import com.yicamalt.ui.events.EventsScreen
 import com.yicamalt.ui.events.EventsViewModel
+import com.yicamalt.ui.grid.GridScreen
 import com.yicamalt.ui.live.LiveProbeScreen
 import com.yicamalt.ui.live.LiveViewScreen
 import com.yicamalt.ui.onboarding.MiuiOnboardingDialog
@@ -59,7 +62,9 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.6.0 - Phase 09-03 (NOTF-05): show MiuiOnboardingDialog once on first post-login entry
+//   LAST_CHANGE: v0.7.0 - Phase 10-02 (GRID-01): added TopAppBar GridView button on Cameras tab, plain
+//     remember showGrid state (never rememberSaveable), and GridScreen -> LiveViewScreen handoff.
+//   PREV_CHANGE: v0.6.0 - Phase 09-03 (NOTF-05): show MiuiOnboardingDialog once on first post-login entry
 //     when !settingsVm.miuiOnboardingDone.
 //   PREV_CHANGE: v0.5.0 - GSD plan 05-05: clip dialog and SD jump. clipKey renders ClipDialog while the Events tab is
 //     shown; onOpenSd(deviceId, timeMs) clears clipKey, resolves the camera name from the EventsViewModel chips (the
@@ -104,6 +109,8 @@ fun AppShellScreen(
     var clipKey by remember { mutableStateOf<String?>(null) }
     // Same reason: the event time of an SD jump (EVT-04) stays out of the Bundle; null for a plain camera open.
     var liveArchiveMs by remember { mutableStateOf<Long?>(null) }
+    // Same reason: grid visibility stays out of the Bundle.
+    var showGrid by remember { mutableStateOf(false) }
 
     LaunchedEffect(openEventsTrigger) {
         if (openEventsTrigger > 0) {
@@ -111,6 +118,7 @@ fun AppShellScreen(
             liveArchiveMs = null
             probeCamera = null
             clipKey = null
+            showGrid = false
             selected = ShellTab.Events.ordinal
         }
     }
@@ -118,6 +126,7 @@ fun AppShellScreen(
     val tabLabel = when {
         liveCamera != null -> "live"
         probeCamera != null -> "probe"
+        showGrid -> "grid"
         else -> ShellTab.entries[selected].label
     }
     Timber.d("[Shell][render][BLOCK_RENDER_SHELL] hasUser=${userId.isNotBlank()} tab=$tabLabel")
@@ -145,13 +154,36 @@ fun AppShellScreen(
         )
         return
     }
+    if (showGrid) {
+        GridScreen(
+            onOpenCamera = { camera ->
+                Timber.d("[Shell][navigate][BLOCK_NAVIGATE_SCREEN] tab=live source=grid")
+                showGrid = false
+                liveArchiveMs = null
+                liveCamera = camera
+            },
+            onClose = { showGrid = false },
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(ShellTab.entries[selected].label) },
                 actions = {
-                    IconButton(onClick = onLogout) {
+                    if (selected == ShellTab.Cameras.ordinal) {
+                        IconButton(onClick = {
+                            Timber.d("[Shell][navigate][BLOCK_NAVIGATE_SCREEN] tab=grid")
+                            showGrid = true
+                        }) {
+                            Icon(Icons.Filled.GridView, contentDescription = "Сетка 2×2")
+                        }
+                    }
+                    IconButton(onClick = {
+                        showGrid = false
+                        onLogout()
+                    }) {
                         Icon(Icons.Filled.Logout, contentDescription = "Выйти")
                     }
                 },
@@ -169,6 +201,7 @@ fun AppShellScreen(
                             liveArchiveMs = null
                             probeCamera = null
                             clipKey = null
+                            showGrid = false
                             selected = index
                             // END_BLOCK_NAVIGATE_SCREEN
                         },
