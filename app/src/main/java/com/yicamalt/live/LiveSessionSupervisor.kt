@@ -57,7 +57,9 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 04-10 (W-2c): A link closed by the stall watchdog while the stream mode was
+//   LAST_CHANGE: v0.4.1 - GSD plan 10-01: stop() updates _linkState to terminal after target.close() so
+//     currentLinkState reflects link drain for GridCoordinator.prepareHandoff().
+//   PREVIOUS: v0.4.0 - GSD plan 04-10 (W-2c): A link closed by the stall watchdog while the stream mode was
 //     ARCHIVE, and whose frames stopped growing less than healthyResetMs after it reached Streaming (lastGrowthAt -
 //     streamingSince < 30 s), counts as one unhealthy attempt even though 30 s of Streaming passed (W-2): it does not
 //     reset attempt / wrong-password / kick allowances. An ARCHIVE stall after frames grew for >= 30 s (long
@@ -190,21 +192,29 @@ class LiveSessionSupervisor(
         val s = _state.value
         val wasActive = s is SupervisorState.Connecting || s is SupervisorState.Waiting ||
             s is SupervisorState.Live || s is SupervisorState.NoNetwork
-        val (link, session) = synchronized(lock) {
+        val (link, session, my) = synchronized(lock) {
             token++
             stopReason = reason
             val l = currentLink
             val ses = currentSession
             currentLink = null
             currentSession = null
-            l to ses
+            Triple(l, ses, token)
         }
         job?.cancel()
         job = null
         liveLink = null
         if (link != null) previousLink = link
         val target = link ?: previousLink
-        if (target != null) closer.launch { target.close(reason) }
+        if (target != null) {
+            closer.launch {
+                target.close(reason)
+                if (!isTerminal(target.state.value)) {
+                    target.state.first { isTerminal(it) || !isCurrent(my) }
+                }
+                if (isCurrent(my)) _linkState.value = target.state.value
+            }
+        }
         session?.release()
         val t = now()
         resume.onStopped(reason, wasActive, t)
