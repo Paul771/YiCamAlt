@@ -107,17 +107,17 @@ Plans:
   2. Из settings-sheet на live-экране пользователь переключает IR-режим auto/on/off — камера видимо меняет ночной режим
   3. Пользователь переключает статусный LED — диод на камере физически отражает выбранное состояние
   4. Все команды идут по захваченному реальному каналу: джойстик — in-session IOCTRL, редкие тумблеры — захваченный cloud-эндпоинт, проверенный удалённо на устройстве; временный `POST v8/device/control` подтверждён захватом или удалён из кода
-**Plans**: 3/3 plans executed (completed 2026-12-02)
+**Plans**: 1/3 plans executed
 
 Plans:
-**Wave 1**
-- [x] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+**Wave 0** *(RE Capture Gate)*
+- [x] 11-01-PLAN.md — RE Capture (Stage A DEX/native scan + Stage B mitmproxy/Mi 9 verification): lock PTZ, IR (`auto`/`on`/`off`), Status LED, PTZ capability, `v8/device/control` verdict (`CTRL-06`), and Phase 12 talk-back metadata in `11-CAPTURE-FINDINGS.md` & `docs/PROJECT_STATUS.md`
+
+**Wave 1** *(blocked on Wave 0 completion)*
+- [ ] 11-02-PLAN.md — Command codecs & session wiring: `CameraControlCodec` (TNP BE / TUTK LE), `CommandLinkPort` / `SupervisorCommandPort`, `ptzSupported` capability (`DeviceRecordParser` / `CameraEntity` v4), `CTRL-06` `v8/device/control` cleanup/update, `LiveViewModel` PTZ/IR/LED & JVM tests
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [x] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
-
-**Wave 3** *(blocked on Wave 2 completion)*
-- [x] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
+- [ ] 11-03-PLAN.md — UI & Verification: `PtzJoystickOverlay` + `CameraSettingsSheet` in `LiveViewScreen`, GRACE docs sync, `:app:testDebugUnitTest :app:assembleDebug`, and Xiaomi Mi 9 UAT (`11-DEVICE-VERIFICATION.md`)
 **UI hint**: yes
 
 ### Phase 12: Talk-back (двусторонний звук)
@@ -196,7 +196,7 @@ Plans:
 | 8. Запись live-стрима в MP4 | v1.1 | 3/5 | In Progress | - |
 | 9. Локальные уведомления о событиях | v1.1 | 0/TBD | Not started | - |
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
-| 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 0/TBD | Not started | - |
+| 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 1/3 | In Progress | - |
 | 12. Talk-back (двусторонний звук) | v1.1 | 0/TBD | Not started | - |
 | 13. RTSP-источники (вариант A) | v1.1 | 0/TBD | Not started | - |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |

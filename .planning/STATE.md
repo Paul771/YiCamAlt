@@ -5,16 +5,16 @@ milestone_name: Управление камерой и медиа
 current_phase: 11
 current_phase_name: Командный канал (RE) + PTZ и настройки камеры
 status: ready
-stopped_at: Completed 10-03-PLAN.md (Phase 10 complete)
-last_updated: "2026-12-02T18:45:00Z"
+stopped_at: Completed 11-01-PLAN.md
+last_updated: "2026-12-02T19:17:40.417Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 10 plan 10-03 (GRACE sync + Mi 9 UAT) completed
-state_head: 291c4f9
+state_head: 5ed7474ff47e15a949fbcd4abd90d88d961c1f8b
 progress:
   total_phases: 7
   completed_phases: 3
-  total_plans: 3
-  completed_plans: 3
+  total_plans: 15
+  completed_plans: 13
 ---
 
 # Project State
@@ -61,6 +61,7 @@ Progress: [████░░░░░░] 43%
 | Phase 08 P02 | 10min | 2 tasks | 2 files |
 | Phase 08 P03 | 16 min | 2 tasks | 4 files |
 | Phase 08 P04 | 9 min | 2 tasks | 1 file |
+| Phase 11 P01 | 5 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -114,8 +115,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-29T14:29:21Z
-Stopped at: Completed 08-04-PLAN.md
+Last session: 2026-12-02T19:17:40.347Z
+Stopped at: Completed 11-01-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
