@@ -26,8 +26,8 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### Grid (мультикамерный вид)
 
-- [ ] **GRID-01**: User can view up to 4 cameras simultaneously in a 2×2 grid; tiles are muted; tapping a tile opens fullscreen live view
-- [ ] **GRID-02**: Grid degrades gracefully per a device caps probe (fewer tiles / SD-only streams) instead of failing P2P sessions
+- [x] **GRID-01**: User can view up to 4 cameras simultaneously in a 2×2 grid; tiles are muted; tapping a tile opens fullscreen live view
+- [x] **GRID-02**: Grid degrades gracefully per a device caps probe (fewer tiles / SD-only streams) instead of failing P2P sessions
 
 ### Notifications (уведомления о событиях)
 
@@ -50,7 +50,7 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 ### Tech debt (попутно в фазах)
 
 - [x] **DEBT-01**: EventMediaFiles.wipeAll validates deleteRecursively() results and reports failures instead of ignoring them
-- [ ] **DEBT-02**: Grid/ViewModel logic carries Robolectric unit tests to reduce device-only iteration cycles
+- [x] **DEBT-02**: Grid/ViewModel logic carries Robolectric unit tests to reduce device-only iteration cycles
 
 ## v2 Requirements
 
