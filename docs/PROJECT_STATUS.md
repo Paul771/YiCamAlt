@@ -18,7 +18,26 @@
 | Сборка релиза | Инструкция в `docs/RELEASE.md`. Ключ подписи хранится вне репозитория (в `%USERPROFILE%\.yicamalt\`), пароли в Git не попадают; резервная копия делается пользователем |
 | Устройство | Физический телефон Xiaomi Mi 9 по USB; эмулятор не нужен |
 | Закрытые гэпы | 1) Звук в live на TNP «Спальня» (H-R3: нативное декодирование ADTS); 2) Индекс архива SD на TUTK «YI Home Camera» (H-R9); 3) Плавность SD-архива при переходе из событий (H-R10: буфер 48 кадров); 4) Автопереход на начало интервала видео при выборе даты (H-R9); 5) Выбор любой прошедшей даты в календаре архива (H-R8/9); 6) LIVE-07: SD по умолчанию на Relay (H-R6); 7) REC-01/REC-02: запись live в MP4 (Phase 8); 8) `NOTF-02..05` & `DEBT-01`: локальные уведомления, тихие часы, deep-link, MIUI-онбординг и `EventMediaFiles.wipeAll()` (Phase 9); 9) `GRID-01`, `GRID-02`, `DEBT-02`: Сетка 2×2, caps-probe деградация, одна активная аудио-плитка, Robolectric `GridViewModelTest` (Phase 10) |
-| Следующий шаг | Переход к Phase 11 (Командный канал RE + PTZ и настройки камеры: `/gsd-plan-phase --research-phase 11`) |
+| Следующий шаг | Phase 11 Wave 0 RE (`11-01`) завершён — переход к Wave 1 (`11-02` реализация PTZ/IR/LED кодека, `CTRL-06` cleanup и UI) |
+
+### 0.15 GSD Phase 11 Wave 0 RE: Командный канал (PTZ, IR, Status LED, CTRL-06) (2026-12-02)
+
+Выполнен статический DEX/native анализ `_apk/extracted/base.apk` (Yi Home 6.9.8, `classes.dex`..`classes10.dex`) и `docs/reference/yi-cloud-endpoints.md` (`.planning/phases/11-komandnyj-kanal-ptz-nastrojki/11-CAPTURE-FINDINGS.md`, все пункты `CONFIRMED`; живая проверка на PTZ-камере перенесена в Wave 2 `11-03` Mi 9 UAT без избыточного mitmproxy-захвата). Все идентификаторы устройств, UID, DID, пароли и токены отсутствуют.
+
+1. **Подтверждённая таблица P2P IOCTRL (TNP = Big-Endian, TUTK = Little-Endian):**
+
+| Команда | IOCTRL ID (Dec / Hex) | Размер и раскладка payload | Значения / Enum |
+|---|---|---|---|
+| **PTZ Direction Move** (`IOTYPE_USER_PTZ_DIRECTION_CTRL`) | `16402` / `0x4012` | **8 B** (`SMsgAVIoctrlPTZDireCTRL`): `[0..3]` `i32 direction`, `[4..7]` `i32 speed` (`0` в официальном приложении) | `UP=1`, `DOWN=2`, `LEFT=3`, `RIGHT=4`, `LEFT_UP=5`, `LEFT_DOWN=6`, `RIGHT_UP=7`, `RIGHT_DOWN=8` (`PanDirection`) |
+| **PTZ Stop** (`IOTYPE_USER_PTZ_CTRL_STOP`) | `16403` / `0x4013` | **4 B**: `0x00 0x00 0x00 0x00` (`new byte[4]`) | N/A |
+| **PTZ Home** (`IOTYPE_USER_PTZ_HOME`) | `16404` / `0x4014` | Справочно (не требуется для `CTRL-03`) | — |
+| **Set IR / Day-Night** (`IOTYPE_USER_IPCAM_SET_DAYNIGHT_MODE`) | `4897` / `0x1321` | **32 B** (`SMsAVIoctrlDayNightMode`): `[0..3]` `i32 mode`, `[4..11]` `STimeDay day2night` (`0L` GMT), `[12..19]` `STimeDay night2day` (`0L` GMT), `[20..31]` `12` нулевых байт | `AUTO=1`, `OFF=2`, `ON=3` (ответ `4898` / `0x1322`) |
+| **Set Status LED** (`IOTYPE_USER_IPCAM_CLOSE_LIGHT_REQ`) | `4869` / `0x1305` | **4 B** (`SMsgAVIoctrlDeviceSwitchReq`): `[0..3]` `i32 close_light` | `0 = LED ON`, `1 = LED OFF` (ответ `4877` / `0x130d`) |
+| **Query IR / LED State** (`IOTYPE_USER_IPCAM_DEVINFO_REQ` / `RESP`) | `816` (`0x330`) / `817` (`0x331`) | Байты `SMsgAVIoctrlDeviceInfoResp`: `[10]` `u8 day_night_mode` (`v1`/`v2`), `[49]` `u8 close_light` | `[10]`: `1=AUTO`, `2=OFF`, `3=ON`; `[49]`: `!= 1` (`0`) = LED ON, `== 1` = LED OFF |
+| **Phase 12 Talk-Back (metadata)** (`SPEAKERSTART` / `SPEAKERSTOP`) | `848` (`0x350`) / `849` (`0x351`) | `848`: **4 B** `i32 talkMode`; `849`: **8 B** нулей (TNP) / остановка `threadRecordAudio` (TUTK) | TNP ch1 `PPPP_Write`: `8B TNPHead` + `24B TNPFrameHead` (`0x8a` AAC / G.726); TUTK: `ThreadRecordAudioAAC` / `G726` |
+
+2. **PTZ capability (`CTRL-03`):** в `/v5/devices/list` (`ipcParam`) нет флага PTZ (`p2p_encrypt`, `mac`, `ip`, `rssi`, `wakeup`). Официальный клиент проверяет `abilityMap.get("move_control").isSupport` из облачного каталога моделей `/v8/monitor/deviceModels`.
+3. **Вердикт по облачному каналу (`CTRL-06` — `v8/device/control`):** across all 11 DEX files in `base.apk` и 210 эндпоинтов в `docs/reference/yi-cloud-endpoints.md` зафиксировано **0 вхождений** `v8/device/control` / `device/control`. PTZ, IR и Status LED работают на 100% через P2P IOCTRL (`CameraCommandHelper` -> `AntsCamera.sendP2PMessage`). Спекулятивный `POST v8/device/control` (`YiCloudCommandApi.kt`, `CommandTransportRetrofit`, `CommandPayload`) **зафиксирован к удалению** в плане `11-02`.
 
 ### 0.11 GSD Phase 7: регрессионные исправления и релиз 1.0.2 (2026-11-15)
 
