@@ -963,4 +963,77 @@ class LiveSessionSupervisorTest {
         assertEquals(1, e.sup.archivePort(TransportType.TNP, true).archiveStallCount())
     }
     // END_BLOCK_STREAM_MODE_TESTS
+
+    // START_BLOCK_TALKBACK_TESTS
+    @Test
+    fun `talkbackPort delegates startTalk, sendAudio, stopTalk when live and returns false when not live`() =
+        runTest(dispatcher) {
+            val e = env()
+            val port = e.sup.talkbackPort(TransportType.TNP)
+
+            assertFalse(port.isLive())
+            assertFalse(port.startTalk())
+            assertFalse(port.sendAudio(byteArrayOf(0x01, 0x02), 10))
+            assertFalse(port.stopTalk())
+
+            e.startNow()
+            e.stream()
+
+            assertTrue(port.isLive())
+            assertTrue(port.startTalk())
+            assertEquals(1, e.link.startTalkCalls)
+
+            val adts = byteArrayOf(0xFF.toByte(), 0xF1.toByte(), 0x50, 0x40, 0x01, 0x7F, 0xFC.toByte(), 0x21)
+            assertTrue(port.sendAudio(adts, 64))
+            assertEquals(1, e.link.sentTalkAudio.size)
+            assertEquals(64, e.link.sentTalkAudio.single().second)
+
+            assertTrue(port.stopTalk())
+            assertEquals(1, e.link.stopTalkCalls)
+        }
+
+    @Test
+    fun `link disconnect and supervisor stop automatically invoke stopTalk`() = runTest(dispatcher) {
+        val e = env()
+        val port = e.sup.talkbackPort(TransportType.TUTK)
+        e.startNow()
+        e.stream()
+        assertTrue(port.startTalk())
+
+        // Disconnect triggers automatic stopTalk
+        val firstLink = e.link
+        firstLink.flow.value = failed(LinkErrorKind.NETWORK)
+        e.ts.runCurrent()
+        assertTrue(firstLink.stopTalkCalls >= 1)
+        assertFalse(port.isLive())
+
+        // Reconnect, start talk again, then stop supervisor -> automatic stopTalk
+        e.advance(2_000)
+        e.stream()
+        val secondLink = e.link
+        assertTrue(port.startTalk())
+        e.sup.stop("user")
+        e.ts.runCurrent()
+        assertTrue(secondLink.stopTalkCalls >= 1)
+        assertFalse(port.isLive())
+    }
+
+    @Test
+    fun `talk-back logs pass RedactionScanner with zero secret leakage`() = runTest(dispatcher) {
+        val e = env()
+        val port = e.sup.talkbackPort(TransportType.TNP)
+        e.startNow()
+        e.stream()
+        port.startTalk()
+        port.sendAudio(byteArrayOf(0xFF.toByte(), 0xF1.toByte(), 0x50, 0x40), 128)
+        port.stopTalk()
+        e.sup.stop("user")
+        e.ts.runCurrent()
+
+        scanner.assertClean(
+            recorder.bufferText(),
+            extraLiterals = RedactionFixtures.ALL_SECRETS + LIVE_SECRETS,
+        )
+    }
+    // END_BLOCK_TALKBACK_TESTS
 }

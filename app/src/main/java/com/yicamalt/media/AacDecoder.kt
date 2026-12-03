@@ -1,5 +1,5 @@
 // FILE: AacDecoder.kt
-// VERSION: 0.1.2
+// VERSION: 0.1.3
 // START_MODULE_CONTRACT
 //   PURPOSE: Play live AAC audio: platform MediaCodec (audio/mp4a-latm, async) decodes ADTS AAC access units to PCM,
 //     AudioTrack (configured from the decoder OUTPUT format) plays it.
@@ -38,11 +38,14 @@ import java.util.concurrent.TimeUnit
 //   AacDecoder(queueCapacity) - AacFrameSink over MediaCodec + AudioTrack on the media-audio HandlerThread.
 //   AacDecoder.status - StateFlow<AudioOutStatus>.
 //   AacDecoder.onAacFrame(config, frame, ptsUs) - non-blocking: queue offer + pump post.
+//   AacDecoder.setMuted(muted) - half-duplex downlink mute via AudioTrack.setVolume(0f/1f) without teardown.
 //   AacDecoder.release() - idempotent; frees codec, track and thread (caller waits <= 1 s).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.2 - configure MediaCodec with KEY_IS_ADTS=1 for native ADTS decoding, removing silence substitution on Android 10+ (H-R3).
+//   LAST_CHANGE: v0.1.3 - GSD plan 12-02 Task 2: add setMuted(Boolean) via AudioTrack.setVolume(0f/1f) without
+//     tearing down AudioTrack or MediaCodec; apply muted volume when AudioTrack is created in onOutputFormat.
+//   PREVIOUS: v0.1.2 - configure MediaCodec with KEY_IS_ADTS=1 for native ADTS decoding, removing silence substitution on Android 10+ (H-R3).
 //   PREVIOUS: v0.1.1 - GSD plan 07-01: fix LIVE-06 (H-R3) by configuring AudioTrack with CONTENT_TYPE_MUSIC
 //     instead of CONTENT_TYPE_SPEECH to prevent MIUI mono loudspeaker-to-earpiece routing bug; track pcmBytesWritten
 //     and pcmBytesDropped.
@@ -55,7 +58,11 @@ sealed interface AudioOutStatus {
     data class Failed(val reason: String) : AudioOutStatus
 }
 
-class AacDecoder(private val queueCapacity: Int = AudioFrameQueue.DEFAULT_CAPACITY) : AacFrameSink {
+class AacDecoder(
+    private val queueCapacity: Int = AudioFrameQueue.DEFAULT_CAPACITY,
+    private val trackVolumeSetter: (AudioTrack, Float) -> Unit = { t, v -> t.setVolume(v) },
+    private val audioPoster: ((() -> Unit) -> Boolean)? = null,
+) : AacFrameSink {
 
     private class AudioUnit(val config: AacConfig, val frame: ByteArray, val ptsUs: Long)
 
@@ -69,6 +76,7 @@ class AacDecoder(private val queueCapacity: Int = AudioFrameQueue.DEFAULT_CAPACI
     @Volatile private var handler: Handler? = null
     @Volatile private var released = false
     @Volatile private var failed = false
+    @Volatile private var volumeMuted = false
 
     // Audio-thread state (touched only on the HandlerThread).
     private var codec: MediaCodec? = null
@@ -95,6 +103,35 @@ class AacDecoder(private val queueCapacity: Int = AudioFrameQueue.DEFAULT_CAPACI
         queue.offer(AudioUnit(config, frame, ptsUs))
         h.post { pump() }
     }
+
+    // START_CONTRACT: setMuted
+    //   PURPOSE: Mute or unmute downlink AudioTrack volume (0f/1f) on the media-audio thread without teardown.
+    //   INPUTS: { muted: Boolean - true to silence AudioTrack, false to restore unity gain }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates volumeMuted, posts AudioTrack volume update on media-audio thread, BLOCK_AUDIO_MUTE log.
+    //   LINKS: M-MEDIA-AUDIO
+    // END_CONTRACT: setMuted
+    fun setMuted(muted: Boolean) {
+        // START_BLOCK_AUDIO_MUTE
+        if (released) return
+        volumeMuted = muted
+        val vol = if (muted) 0f else 1f
+        val poster = audioPoster
+        if (poster != null) {
+            poster { track?.let { trackVolumeSetter(it, vol) } }
+        } else {
+            handler?.post { track?.let { trackVolumeSetter(it, vol) } }
+        }
+        Timber.d("[Media][audio][BLOCK_AUDIO_MUTE] muted=%b", muted)
+        // END_BLOCK_AUDIO_MUTE
+    }
+
+    internal fun attachTrackForTest(t: AudioTrack) {
+        track = t
+        if (volumeMuted) trackVolumeSetter(t, 0f)
+    }
+
+    internal fun isReleasedForTest(): Boolean = released
 
     // START_CONTRACT: release
     //   PURPOSE: Stop all audio work (mute / session end); safe to call more than once.
@@ -255,6 +292,7 @@ class AacDecoder(private val queueCapacity: Int = AudioFrameQueue.DEFAULT_CAPACI
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
             track = t
+            if (volumeMuted) trackVolumeSetter(t, 0f)
             t.play()
         } catch (e: Exception) {
             Timber.w("[Media][audio][BLOCK_AUDIO_TRACK] result=failed error=%s", e.javaClass.simpleName)

@@ -145,6 +145,7 @@ interface LiveVideoOutput : DecodableFrameSink {
 
 interface LiveAudioOutput : AacFrameSink {
     val status: StateFlow<AudioOutStatus>
+    fun setMuted(muted: Boolean) {}
     fun release()
 }
 
@@ -161,6 +162,7 @@ internal class VideoDecoderOutput(private val decoder: VideoDecoder) : LiveVideo
 
 internal class AacDecoderOutput(private val decoder: AacDecoder) : LiveAudioOutput {
     override val status: StateFlow<AudioOutStatus> get() = decoder.status
+    override fun setMuted(muted: Boolean) = decoder.setMuted(muted)
     override fun release() = decoder.release()
     override fun onAacFrame(config: AacConfig, frame: ByteArray, ptsUs: Long) = decoder.onAacFrame(config, frame, ptsUs)
 }

@@ -170,6 +170,28 @@ class FakeCameraLink(override val deviceId: String, initial: LinkState = LinkSta
         return resolutionResult(resolution)
     }
 
+    var startTalkCalls = 0
+    var stopTalkCalls = 0
+    val sentTalkAudio = mutableListOf<Pair<ByteArray, Int>>()
+    var startTalkResult = true
+    var sendTalkAudioResult = true
+    var stopTalkResult = true
+
+    override fun startTalk(): Boolean {
+        startTalkCalls++
+        return startTalkResult
+    }
+
+    override fun sendTalkAudio(adtsFrame: ByteArray, timestampMs: Int): Boolean {
+        sentTalkAudio += adtsFrame to timestampMs
+        return sendTalkAudioResult
+    }
+
+    override fun stopTalk(): Boolean {
+        stopTalkCalls++
+        return stopTalkResult
+    }
+
     fun terminal(): Boolean = flow.value is LinkState.Failed || flow.value is LinkState.Closed
 }
 
