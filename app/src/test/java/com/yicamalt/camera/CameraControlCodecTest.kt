@@ -138,10 +138,17 @@ class CameraControlCodecTest {
     }
 
     @Test
-    fun `parseAckSuccess handles BE and LE 4-byte replies`() {
+    fun `parseAckSuccess handles BE and LE 4-byte replies and 344-byte DeviceInfoResp`() {
         assertTrue(CameraControlCodec.parseAckSuccess(byteArrayOf(0, 0, 0, 0), bigEndian = true))
         assertFalse(CameraControlCodec.parseAckSuccess(byteArrayOf(0, 0, 0, 1), bigEndian = true))
         assertFalse(CameraControlCodec.parseAckSuccess(byteArrayOf(1, 0, 0, 0), bigEndian = false))
         assertFalse(CameraControlCodec.parseAckSuccess(byteArrayOf(0, 0), bigEndian = true))
+
+        val tnpDeviceInfoResp = ByteArray(344).apply {
+            this[3] = 2 // hardware_version = 2 (non-zero BE)
+            this[10] = 2 // day_night_mode = OFF
+            this[49] = 1 // close_light = LED OFF
+        }
+        assertTrue(CameraControlCodec.parseAckSuccess(tnpDeviceInfoResp, bigEndian = true))
     }
 }

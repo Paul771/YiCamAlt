@@ -203,13 +203,14 @@ object CameraControlCodec {
     }
 
     // START_CONTRACT: parseAckSuccess
-    //   PURPOSE: Parse standard 4-byte ch0 IOCTRL reply (4898 / 4877); 0 indicates success.
+    //   PURPOSE: Parse ch0 IOCTRL reply (4898 / 4877): 4-byte 0 status or >=52B SMsgAVIoctrlDeviceInfoResp (TNP 344B).
     //   INPUTS: { payload: ByteArray; bigEndian: Boolean }
     //   OUTPUTS: { Boolean }
     //   SIDE_EFFECTS: none
     //   LINKS: M-CAMERA-CMD
     // END_CONTRACT: parseAckSuccess
     fun parseAckSuccess(payload: ByteArray, bigEndian: Boolean): Boolean {
+        if (payload.size >= 52 && parseDevInfoControlState(payload) != null) return true
         if (payload.size < 4) return false
         return ByteBuffer.wrap(payload).order(order(bigEndian)).getInt(0) == 0
     }

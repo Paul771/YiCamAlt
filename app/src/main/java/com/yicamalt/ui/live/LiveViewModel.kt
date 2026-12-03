@@ -712,6 +712,12 @@ class LiveViewModel @Inject constructor(
             CameraControlCodec.IOCTRL_SET_IR_MODE_RESP,
             CameraControlCodec.IOCTRL_SET_STATUS_LED_RESP -> {
                 val ok = CameraControlCodec.parseAckSuccess(payload, bigEndian)
+                if (payload.size >= 52) {
+                    CameraControlCodec.parseDevInfoControlState(payload)?.let { ctrl ->
+                        ctrl.irMode?.let { irMode = it }
+                        ctrl.statusLedEnabled?.let { statusLedEnabled = it }
+                    }
+                }
                 settingsBusy = false
                 Timber.d("[LiveView][ctrl][BLOCK_CTRL_ACK] ioType=%d ok=%b", type, ok)
                 refresh()

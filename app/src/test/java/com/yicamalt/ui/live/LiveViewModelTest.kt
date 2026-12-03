@@ -1128,13 +1128,19 @@ class LiveViewModelTest {
         assertEquals(IrMode.ON, v.snap().irMode)
         assertFalse(v.snap().statusLedEnabled)
 
-        // Switch IR to OFF (4897) and ack (4898)
+        // Switch IR to OFF (4897) and ack (4898) with 344-byte TNP DeviceInfoResp
         v.setIrMode(IrMode.OFF)
         assertEquals(IrMode.OFF, v.snap().irMode)
         assertTrue(v.snap().settingsBusy)
-        link.replies.tryEmit(LinkIoCtrlReply(CameraControlCodec.IOCTRL_SET_IR_MODE_RESP, ByteArray(4)))
+        val ackIr344 = ByteArray(344).apply {
+            this[3] = 2 // non-zero hardware_version
+            this[10] = 2 // OFF
+            this[49] = 1 // LED OFF
+        }
+        link.replies.tryEmit(LinkIoCtrlReply(CameraControlCodec.IOCTRL_SET_IR_MODE_RESP, ackIr344))
         runCurrent()
         assertFalse(v.snap().settingsBusy)
+        assertEquals(IrMode.OFF, v.snap().irMode)
 
         // Switch Status LED to ON (4869) and ack (4877)
         v.setStatusLed(true)

@@ -26,7 +26,7 @@ import kotlinx.serialization.json.JsonPrimitive
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - GSD plan 11-02 (CTRL-03): DeviceRecord gains ptzSupported (from move_control / ptz keys with model fallback).
+//   LAST_CHANGE: v0.4.0 - GSD Phase 11 UAT fix: recognize numeric Yi Dome model ID "5" in supportsPtzModel().
 //   PREVIOUS: v0.2.0 - GSD plan 02-01: parseTnpDid for the vendor transport rule (DID shape alone decides).
 //   PREV_CHANGE: v0.1.0 - Created (plan 01-07). Key provenance:
 //     MEASURED on the device (01-PROBE-RESULTS.md, 2026-10-11, names only): uid, did, type, password,
@@ -164,9 +164,12 @@ internal object DeviceRecordParser {
         return firstTextIgnoreCase(obj, TNP_DID_KEYS)
     }
 
-    /** Model-name fallback when /v5/devices/list carries no explicit move_control/ptz capability flag. */
+    private val PTZ_NUMERIC_MODELS = setOf("5")
+
+    /** Model-name / numeric-ID fallback when /v5/devices/list carries no explicit move_control/ptz capability flag. */
     fun supportsPtzModel(model: String): Boolean =
-        model.contains("dome", ignoreCase = true) ||
+        model.trim() in PTZ_NUMERIC_MODELS ||
+            model.contains("dome", ignoreCase = true) ||
             model.contains("360", ignoreCase = true) ||
             model.contains("ptz", ignoreCase = true)
 

@@ -9,10 +9,10 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### Control (PTZ и настройки камеры)
 
-- [ ] **CTRL-03**: User can pan/tilt a PTZ-capable camera with a tap-hold-move joystick overlay on live view; releasing the joystick stops the movement. Joystick скрыт для камер без PTZ
-- [ ] **CTRL-04**: User can switch IR night-vision mode (auto / on / off) from the live-view settings sheet
-- [ ] **CTRL-05**: User can toggle the camera status LED from the live-view settings sheet
-- [ ] **CTRL-06**: Команды PTZ/IR/LED идут по захваченному реальному каналу (in-session IOCTRL при подключении; захваченный cloud-эндпоинт удалённо). Временный эндпоинт `POST v8/device/control` подтверждается захватом или удаляется
+- [x] **CTRL-03**: User can pan/tilt a PTZ-capable camera with a tap-hold-move joystick overlay on live view; releasing the joystick stops the movement. Joystick скрыт для камер без PTZ
+- [x] **CTRL-04**: User can switch IR night-vision mode (auto / on / off) from the live-view settings sheet
+- [x] **CTRL-05**: User can toggle the camera status LED from the live-view settings sheet
+- [x] **CTRL-06**: Команды PTZ/IR/LED идут по захваченному реальному каналу (in-session IOCTRL при подключении; захваченный cloud-эндпоинт удалённо). Временный эндпоинт `POST v8/device/control` подтверждается захватом или удаляется
 
 ### Talk-back (двусторонний звук)
 

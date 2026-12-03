@@ -85,7 +85,9 @@ class CameraCommandCleanupTest {
               {"uid": "cam-explicit-true", "name": "FixedModelButFlagTrue", "model": "Y21", "online": 1, "move_control": 1},
               {"uid": "cam-explicit-false", "name": "DomeNameButFlagFalse", "model": "YI_DOME", "online": 1, "move_control": 0},
               {"uid": "cam-fallback-dome", "name": "Dome", "model": "YI_DOME_1080", "online": 1},
-              {"uid": "cam-fallback-fixed", "name": "Home", "model": "YI_HOME_1080", "online": 1}
+              {"uid": "cam-fallback-fixed", "name": "Home", "model": "YI_HOME_1080", "online": 1},
+              {"uid": "cam-numeric-dome", "name": "Bedroom", "model": "5", "online": 1},
+              {"uid": "cam-numeric-fixed", "name": "Hall", "model": "1", "online": 1}
             ]
             """.trimIndent(),
         )
@@ -94,6 +96,8 @@ class CameraCommandCleanupTest {
         assertFalse(records.getValue("cam-explicit-false").ptzSupported)
         assertTrue(records.getValue("cam-fallback-dome").ptzSupported)
         assertFalse(records.getValue("cam-fallback-fixed").ptzSupported)
+        assertTrue(records.getValue("cam-numeric-dome").ptzSupported)
+        assertFalse(records.getValue("cam-numeric-fixed").ptzSupported)
     }
 
     @Test
