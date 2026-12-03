@@ -1,8 +1,8 @@
 // FILE: AndroidTutkNative.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: TutkNative over the JNI shim com.tutk.IOTC.IOTCAPIs / AVAPIs (device implementation of the seam).
-//   SCOPE: 1:1 mapping of the seam calls in the vendor client order; check() reduces St_SInfoEx to a value-free
+//   SCOPE: 1:1 mapping of the seam calls in the vendor client/talk-back order; check() reduces St_SInfoEx to a value-free
 //     TutkCheck; stop() runs the vendor teardown order.
 //   DEPENDS: M-TUTK-LINK (IOTCAPIs / AVAPIs shim, St_SInfoEx, TutkNative), M-P2P-NATIVE (private-address check)
 //   LINKS: M-TUTK-LINK, V-M-TUTK-LINK, M-P2P-NATIVE
@@ -24,7 +24,9 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 03-03: cleanAudioBuf / recvAudio / recvIoCtrl over avClientCleanAudioBuf,
+//   LAST_CHANGE: v0.3.0 - GSD plan 12-01 Task 1: servStart / servStop / servExit / sendAudio over avServStart2,
+//     avServStop, avServExit, avSendAudioData (direct JNI, buffers never logged).
+//   PREV_CHANGE: v0.2.0 - GSD plan 03-03: cleanAudioBuf / recvAudio / recvIoCtrl over avClientCleanAudioBuf,
 //     avRecvAudioData, avRecvIOCtrl (direct JNI, buffers never logged).
 //   PREV_CHANGE: v0.1.1 - device finding: avSendIOCtrl(767) blocked 10-80 s with the screen off, holding the camera slot;
 //     stop now sends it on a helper thread, aborts with avSendIOCtrlExit after 1.5 s, and logs per-step timing
@@ -107,6 +109,16 @@ class AndroidTutkNative @Inject constructor() : TutkNative {
         val code = AVAPIs.avRecvIOCtrl(av, ioType, buf, buf.size, timeoutMs)
         return IoCtrlResult(code, ioType[0])
     }
+
+    override fun servStart(sid: Int, channel: Int, timeoutSec: Int): Int =
+        AVAPIs.avServStart2(sid, "", "", timeoutSec, 0, channel)
+
+    override fun servStop(avIndex: Int) = AVAPIs.avServStop(avIndex)
+
+    override fun servExit(sid: Int, channel: Int) = AVAPIs.avServExit(sid, channel)
+
+    override fun sendAudio(avIndex: Int, data: ByteArray, frameInfo: ByteArray): Int =
+        AVAPIs.avSendAudioData(avIndex, data, data.size, frameInfo, frameInfo.size)
 
     // START_BLOCK_STOP_SESSION
     override fun stop(av: Int, sid: Int) {

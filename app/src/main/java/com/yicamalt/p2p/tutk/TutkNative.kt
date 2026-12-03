@@ -1,8 +1,8 @@
 // FILE: TutkNative.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: The only seam between our code and the vendor TUTK IOTC/AV libraries, plus their error-code table.
-//   SCOPE: TutkNative interface (15 calls in the vendor client order), value-free TutkCheck / ClientStart /
+//   SCOPE: TutkNative interface (19 calls in the vendor client/talk-back order), value-free TutkCheck / ClientStart /
 //     RecvResult / IoCtrlResult projections, TutkCodes (IOTC_ER_* and AV_ER_* names + classify to LinkErrorKind).
 //   DEPENDS: M-STREAM-CORE (LinkErrorKind)
 //   LINKS: M-TUTK-LINK, V-M-TUTK-LINK, M-P2P-NATIVE
@@ -15,7 +15,8 @@ import com.yicamalt.stream.LinkErrorKind
 
 // START_MODULE_MAP
 //   TutkNative - initialize, avInitialize, iotcVersion, avVersion, sessionId, connectByUid, connectStop, check,
-//     clientStart, sendIoCtrl, recvFrame, cleanAudioBuf, recvAudio, recvIoCtrl, stop.
+//     clientStart, sendIoCtrl, recvFrame, cleanAudioBuf, recvAudio, recvIoCtrl, stop, servStart, servStop,
+//     servExit, sendAudio.
 //   TutkCheck - code, mode (0 P2P, 1 Relay, 2 LAN), remoteIsPrivate (no address values).
 //   ClientStart - av channel id (or negative code), servType.
 //   RecvResult - code (> 0 bytes, else AV_ER_*), size (frame bytes written into buf).
@@ -24,7 +25,8 @@ import com.yicamalt.stream.LinkErrorKind
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 03-03: cleanAudioBuf, recvAudio, recvIoCtrl and IoCtrlResult (audio and IOCTRL
+//   LAST_CHANGE: v0.3.0 - GSD plan 12-01 Task 1: servStart, servStop, servExit, sendAudio for Phase 12 talk-back.
+//   PREVIOUS: v0.2.0 - GSD plan 03-03: cleanAudioBuf, recvAudio, recvIoCtrl and IoCtrlResult (audio and IOCTRL
 //     reply readers on the same AV channel, each on its own TUTK thread).
 //   PREVIOUS: v0.1.1 - Phase 2 review MED-5: AV_ER_BUFPARA_MAXSIZE_INSUFF (-20001) added to the code table.
 //   PREVIOUS: v0.1.0 - GSD plan 02-10: created. Android impl: AndroidTutkNative; JVM: FakeTutkNative (tests).
@@ -68,6 +70,15 @@ interface TutkNative {
     // Vendor stop order: avSendIOCtrl(767, 8 zeros), avSendIOCtrlExit, avClientStop, avClientExit(sid, 0),
     // IOTC_Session_Close. A negative av skips the AV steps, a negative sid skips the session steps.
     fun stop(av: Int, sid: Int)
+
+    // Phase 12 talk-back server channel (chIndex = 4): avServStart2 / avServStop / avServExit / avSendAudioData.
+    fun servStart(sid: Int, channel: Int, timeoutSec: Int = 0): Int = 0
+
+    fun servStop(avIndex: Int) {}
+
+    fun servExit(sid: Int, channel: Int) {}
+
+    fun sendAudio(avIndex: Int, data: ByteArray, frameInfo: ByteArray): Int = 0
 }
 
 // Value-free projection of St_SInfoEx: the UID and remote addresses are reduced in-process and zero-filled.
