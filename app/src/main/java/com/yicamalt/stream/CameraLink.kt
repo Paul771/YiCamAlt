@@ -1,10 +1,10 @@
 // FILE: CameraLink.kt
-// VERSION: 0.4.0
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Transport-neutral port for one live P2P session to one camera (TNP now, TUTK conditionally).
 //   SCOPE: CameraLink / CameraLinkFactory / P2pCredentialsSource ports and the LinkState, LinkInfo, LinkMode,
 //     LinkError, LinkErrorKind, LinkOptions, LinkCapabilities values they expose; Phase 4 archive members (generic
-//     IOCTRL send / replies, link-wide useCount, payload byte order, stream mode).
+//     IOCTRL send / replies, link-wide useCount, payload byte order, stream mode); Phase 12 talk-back defaults.
 //   DEPENDS: M-P2P-CREDS (P2pCredentials, TransportType)
 //   LINKS: M-STREAM-CORE, V-M-STREAM-CORE, M-TNP-LINK, M-TUTK-LINK
 //   ROLE: TYPES
@@ -28,14 +28,16 @@ import kotlinx.coroutines.flow.StateFlow
 //   LinkCapabilities - resolutionSwitch (null = unknown, false = 4881 unsupported); UNKNOWN shared constant flow.
 //   CameraLink - one session: deviceId, state flow, start(sink), close(reason); default members setAudioSink(sink),
 //     requestResolution(resolution) -> useCount?, capabilities flow; Phase 4 defaults sendIoCtrl(type, payload) -> Boolean,
-//     ioCtrlReplies flow, nextUseCount() -> Int?, transportBigEndian, setStreamMode(mode).
+//     ioCtrlReplies flow, nextUseCount() -> Int?, transportBigEndian, setStreamMode(mode); Phase 12 defaults
+//     startTalk(), sendTalkAudio(adtsFrame, timestampMs), stopTalk().
 //   CameraLinkFactory - open(credentials, options); one session per camera.
 //   P2pCredentialsSource - credentialsFor(deviceId) -> P2pCredentials?; refreshCredentials(deviceId) (suspend, one
 //     cloud refresh then the stored value; default = credentialsFor).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 04-00: Phase 4 archive port members with default bodies (sendIoCtrl, ioCtrlReplies,
+//   LAST_CHANGE: v0.5.0 - GSD plan 12-01 Task 2: Phase 12 talk-back port defaults (startTalk, sendTalkAudio, stopTalk).
+//   PREVIOUS: v0.4.0 - GSD plan 04-00: Phase 4 archive port members with default bodies (sendIoCtrl, ioCtrlReplies,
 //     nextUseCount, transportBigEndian, setStreamMode). INVARIANT kept: links never retry or reconnect.
 //   PREVIOUS: v0.3.0 - GSD plan 03-00: Phase 3 port members with default bodies so existing links and test fakes
 //     compile unchanged: setAudioSink, requestResolution, capabilities; LinkCapabilities value. Closed reason set gains
@@ -121,6 +123,13 @@ interface CameraLink {
 
     // Informs the link what is streaming (TUTK suspends its -20012 limit outside LIVE). Default: ignored.
     fun setStreamMode(mode: StreamMode) {}
+
+    // Half-duplex talk-back: startTalk sends 848, sendTalkAudio sends ADTS frame, stopTalk sends 849.
+    fun startTalk(): Boolean = false
+
+    fun sendTalkAudio(adtsFrame: ByteArray, timestampMs: Int): Boolean = false
+
+    fun stopTalk(): Boolean = false
 }
 
 interface CameraLinkFactory {

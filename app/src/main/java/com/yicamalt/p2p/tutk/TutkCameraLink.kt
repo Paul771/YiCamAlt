@@ -1,5 +1,5 @@
 // FILE: TutkCameraLink.kt
-// VERSION: 0.4.2
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
 //   PURPOSE: One TUTK IOTC/AV session per camera behind the shared CameraLink port, vendor call order.
 //   SCOPE: TutkCameraLink (IOTC_Get_SessionID -> IOTC_Connect_ByUID_Parallel with the cloud uid -> Session_Check
@@ -7,12 +7,12 @@
 //     little-endian FrameInfo and the vendor fatal-code list; after the start command a single IOCTRL writer
 //     (tutk-<n>-tx: 768 with an audio sink, LE 4881 from requestResolution, any archive IOCTRL from sendIoCtrl), an
 //     avRecvIOCtrl reader (tutk-<n>-rxc, publishes every reply except 4882 on ioCtrlReplies)
-//     and, with an audio sink, an avRecvAudioData reader (tutk-<n>-rxa); connect and first-frame timers, thread guard, bounded
-//     idempotent teardown with separate AV / session release; StreamMode: the -20012 limit applies only in LIVE) and
-//     TutkLinkFactory (credential checks, process-once
-//     TutkRuntime init, one session per camera).
+//     and, with an audio sink, an avRecvAudioData reader (tutk-<n>-rxa); Phase 12 half-duplex talk-back
+//     (tutk-<n>-txa: avServStart2/avSendAudioData on chIndex=4, 848/849 on tx); connect and first-frame timers,
+//     thread guard, bounded idempotent teardown with separate AV / session release; StreamMode: the -20012 limit
+//     applies only in LIVE) and TutkLinkFactory (credential checks, process-once TutkRuntime init, one session per camera).
 //   DEPENDS: M-TUTK-LINK (TutkNative, TutkCodes, TutkRuntime), M-STREAM-CORE (CameraLink, FrameHeadCodec,
-//     IoCtrlMessages, YiP2pAuth), M-P2P-CREDS (P2pCredentials), M-TNP-LINK (FailedLink)
+//     IoCtrlMessages, TalkbackCodec, YiP2pAuth), M-P2P-CREDS (P2pCredentials), M-TNP-LINK (FailedLink)
 //   LINKS: M-TUTK-LINK, V-M-TUTK-LINK
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
@@ -36,6 +36,7 @@ import com.yicamalt.stream.LinkMode
 import com.yicamalt.stream.LinkOptions
 import com.yicamalt.stream.LinkState
 import com.yicamalt.stream.StreamMode
+import com.yicamalt.stream.TalkbackCodec
 import com.yicamalt.stream.VideoUnit
 import com.yicamalt.stream.VideoUnitSink
 import com.yicamalt.stream.YiP2pAuth
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import timber.log.Timber
 import java.security.SecureRandom
 import java.util.Random
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -61,10 +63,11 @@ import javax.inject.Singleton
 
 // START_MODULE_MAP
 //   TutkCameraLink - CameraLink over TutkNative: start(sink) spawns tutk-<n>-watch / -connect (-rx, -tx, -rxc, -rxa
-//     later), close(reason), setAudioSink(sink) before start, requestResolution(res) -> useCount 2, 3, ... or null,
+//     later, -txa on talk-back), close(reason), setAudioSink(sink) before start, requestResolution(res) -> useCount 2, 3, ... or null,
 //     sendIoCtrl(type, payload) -> queued on tx (false before the start command / while stopping), ioCtrlReplies (all
 //     avRecvIOCtrl replies except 4882), nextUseCount() (same link-wide counter as requestResolution, null before the
-//     start command), transportBigEndian = false, setStreamMode(mode) (-20012 limit only in LIVE).
+//     start command), transportBigEndian = false, setStreamMode(mode) (-20012 limit only in LIVE),
+//     startTalk / sendTalkAudio / stopTalk (half-duplex talk-back on chIndex=4 via tutk-<n>-txa).
 //   TutkCameraLink.Timeouts - connectMs 30000, firstFrameMs 20000, clientStartS 15, noDataSleepMs 30,
 //     maxNoDataPolls 300, joinMs 2000, pollMs 20, ioJoinMarginMs 200, audioNoDataSleepMs 120, ioCtrlPollMs 50,
 //     txPollMs 50.
@@ -78,7 +81,9 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.2 - do not drop subsequent P-frames on AV_INCOMPLETE_FRAME (-20013) or AV_LOSED_THIS_FRAME (-20014); increment dropped and pause 30ms matching vendor TutkCamera, letting FrameAssembler handle sequence gaps to fix 2-second archive slideshow stutter (H-R10).
+//   LAST_CHANGE: v0.5.0 - GSD plan 12-01 Task 2: added half-duplex talk-back (startTalk / sendTalkAudio / stopTalk,
+//     dedicated tutk-<n>-txa thread registered in IO_THREADS for reap, avServStart2/avSendAudioData/avServStop/avServExit).
+//   PREVIOUS: v0.4.2 - do not drop subsequent P-frames on AV_INCOMPLETE_FRAME (-20013) or AV_LOSED_THIS_FRAME (-20014); increment dropped and pause 30ms matching vendor TutkCamera, letting FrameAssembler handle sequence gaps to fix 2-second archive slideshow stutter (H-R10).
 //   PREVIOUS: v0.4.1 - GSD plan 07-02: expand IOCTRL_BUF_SIZE from 1024 to 8192 bytes so large 793 index pages
 //     with many entries are not truncated (SD-01, H-R9).
 //   PREVIOUS: v0.4.0 - GSD plan 04-02: generic IOCTRL send via tx after the start command, non-4882 replies on
@@ -138,6 +143,7 @@ internal class TutkCameraLink(
     )
 
     private class TxCmd(val type: Int, val payload: ByteArray)
+    private class TalkFrame(val adtsFrame: ByteArray, val timestampMs: Int)
 
     override val deviceId: String = credentials.deviceId
 
@@ -169,6 +175,10 @@ internal class TutkCameraLink(
     @Volatile private var audioSink: AudioUnitSink? = null
     private val txQueue = LinkedBlockingQueue<TxCmd>()
     private val txRunning = AtomicBoolean(false)
+    private val talkQueue = ArrayBlockingQueue<TalkFrame>(TALK_QUEUE_CAPACITY)
+    private val talkThreadStarted = AtomicBoolean(false)
+    @Volatile private var talkActive = false
+    @Volatile private var avSendIndex = -1
     private val useCounter = AtomicInteger(START_USE_COUNT)
     @Volatile private var streamMode = StreamMode.LIVE
     private val _ioCtrlReplies = MutableSharedFlow<LinkIoCtrlReply>(
@@ -265,6 +275,71 @@ internal class TutkCameraLink(
         streamMode = mode
         Timber.d("[P2P][tutk][BLOCK_STREAM_MODE] cam=%d mode=%s", camIndex, mode.name)
         // END_BLOCK_STREAM_MODE
+    }
+
+    // START_CONTRACT: startTalk
+    //   PURPOSE: Enable half-duplex talk-back on TUTK chIndex=4 (848 avStream + 848 speakerStart LE on tx, avServStart2 on tutk-<n>-txa).
+    //   INPUTS: none
+    //   OUTPUTS: { Boolean - true when talk-back started/queued }
+    //   SIDE_EFFECTS: queues 848 commands on txQueue, spawns tutk-<n>-txa if not yet started, sets talkActive = true
+    //   LINKS: M-TUTK-LINK, TalkbackCodec.tutkAvStream, TalkbackCodec.speakerStart
+    // END_CONTRACT: startTalk
+    override fun startTalk(): Boolean {
+        // START_BLOCK_TALKBACK_START
+        if (!txRunning.get() || stopping || closing.get() || sid < 0) {
+            Timber.d("[P2P][tutk][BLOCK_TALKBACK_START] cam=%d started=false", camIndex)
+            return false
+        }
+        txQueue.offer(TxCmd(TalkbackCodec.IOCTRL_SPEAKER_START, TalkbackCodec.tutkAvStream(TalkbackCodec.TUTK_TALK_CHANNEL)))
+        txQueue.offer(TxCmd(TalkbackCodec.IOCTRL_SPEAKER_START, TalkbackCodec.speakerStart(bigEndian = false)))
+        talkActive = true
+        if (talkThreadStarted.compareAndSet(false, true)) {
+            spawn("txa") { talkLoop() }
+        }
+        Timber.d("[P2P][tutk][BLOCK_TALKBACK_START] cam=%d started=true", camIndex)
+        return true
+        // END_BLOCK_TALKBACK_START
+    }
+
+    // START_CONTRACT: sendTalkAudio
+    //   PURPOSE: Enqueue one ADTS AAC frame to the bounded talkQueue for tutk-<n>-txa (never blocks caller).
+    //   INPUTS: { adtsFrame: ByteArray, timestampMs: Int }
+    //   OUTPUTS: { Boolean - true when enqueued }
+    //   SIDE_EFFECTS: bounded drop-oldest offer on talkQueue
+    //   LINKS: M-TUTK-LINK, BLOCK_TALKBACK_TXA
+    // END_CONTRACT: sendTalkAudio
+    override fun sendTalkAudio(adtsFrame: ByteArray, timestampMs: Int): Boolean {
+        // START_BLOCK_TALKBACK_SEND
+        if (!txRunning.get() || stopping || closing.get() || !talkActive) return false
+        val frame = TalkFrame(adtsFrame.copyOf(), timestampMs)
+        if (!talkQueue.offer(frame)) {
+            talkQueue.poll()
+            return talkQueue.offer(frame)
+        }
+        return true
+        // END_BLOCK_TALKBACK_SEND
+    }
+
+    // START_CONTRACT: stopTalk
+    //   PURPOSE: Disable half-duplex talk-back: clear talkActive, drain talkQueue, and queue 849 (speakerStop).
+    //   INPUTS: none
+    //   OUTPUTS: { Boolean - true when 849 was queued }
+    //   SIDE_EFFECTS: clears talkActive and talkQueue, queues 849 on txQueue, logs BLOCK_TALKBACK_STOP
+    //   LINKS: M-TUTK-LINK, TalkbackCodec.speakerStop
+    // END_CONTRACT: stopTalk
+    override fun stopTalk(): Boolean {
+        // START_BLOCK_TALKBACK_STOP
+        val wasActive = talkActive
+        talkActive = false
+        talkQueue.clear()
+        if (!wasActive || !txRunning.get() || stopping || closing.get()) {
+            Timber.d("[P2P][tutk][BLOCK_TALKBACK_STOP] cam=%d wasActive=%b queued=false", camIndex, wasActive)
+            return false
+        }
+        val queued = txQueue.offer(TxCmd(TalkbackCodec.IOCTRL_SPEAKER_STOP, TalkbackCodec.speakerStop()))
+        Timber.d("[P2P][tutk][BLOCK_TALKBACK_STOP] cam=%d wasActive=%b queued=%b", camIndex, wasActive, queued)
+        return queued
+        // END_BLOCK_TALKBACK_STOP
     }
 
     // START_CONTRACT: start
@@ -436,6 +511,54 @@ internal class TutkCameraLink(
         }
         txRunning.set(false)
         // END_BLOCK_TX_LOOP
+    }
+
+    // START_CONTRACT: talkLoop
+    //   PURPOSE: tutk-<n>-txa: open chIndex=4 via avServStart2 (up to 3 retries) and drain talkQueue via avSendAudioData.
+    //   INPUTS: none (sid, talkQueue)
+    //   OUTPUTS: { Unit - exits cleanly on stop/close/release or if avServStart2 fails after retries }
+    //   SIDE_EFFECTS: calls TutkNative.servStart / sendAudio; logs BLOCK_TALKBACK_TXA (value-free)
+    //   LINKS: TutkNative.servStart, TutkNative.sendAudio, TalkbackCodec.encodeTutkFrameInfo
+    // END_CONTRACT: talkLoop
+    private fun talkLoop() {
+        // START_BLOCK_TALKBACK_TXA
+        val sLocal = sid
+        if (sLocal < 0) return
+        var idx = avSendIndex
+        var attempt = 0
+        while (idx < 0 && attempt < TALK_SERV_START_RETRIES && !stopping && !closing.get() && !avReleased.get() && !sidReleased.get()) {
+            attempt++
+            idx = native.servStart(sLocal, TalkbackCodec.TUTK_TALK_CHANNEL)
+            Timber.d("[P2P][tutk][BLOCK_TALKBACK_TXA] cam=%d attempt=%d avSendIndex=%d", camIndex, attempt, idx)
+            if (idx >= 0) {
+                avSendIndex = idx
+                break
+            }
+            if (!stopping && !closing.get() && attempt < TALK_SERV_START_RETRIES) {
+                try {
+                    Thread.sleep(TALK_SERV_RETRY_SLEEP_MS)
+                } catch (_: InterruptedException) {
+                    return
+                }
+            }
+        }
+        if (idx < 0) {
+            if (!stopping && !closing.get()) talkThreadStarted.set(false)
+            return
+        }
+        while (!stopping && !closing.get() && !avReleased.get() && !sidReleased.get()) {
+            val frame = try {
+                talkQueue.poll(timeouts.txPollMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                break
+            } ?: continue
+            if (stopping || closing.get() || avReleased.get() || sidReleased.get() || !talkActive) continue
+            val r = native.sendAudio(idx, frame.adtsFrame, TalkbackCodec.encodeTutkFrameInfo(frame.timestampMs))
+            if (r < 0) {
+                Timber.d("[P2P][tutk][BLOCK_TALKBACK_TXA] cam=%d sendErr=%s", camIndex, TutkCodes.name(r))
+            }
+        }
+        // END_BLOCK_TALKBACK_TXA
     }
 
     // START_CONTRACT: ioCtrlLoop
@@ -720,7 +843,12 @@ internal class TutkCameraLink(
                 stopping = true
                 threads.toList()
             }
+            talkActive = false
+            talkQueue.clear()
             if (connectAttempted && !connectReturned) native.connectStop(sid0)
+            if (talkThreadStarted.get() && sid >= 0 && avSendIndex < 0) {
+                native.servExit(sid, TalkbackCodec.TUTK_TALK_CHANNEL)
+            }
             // The io threads leave at their next flag check (<= their longest sleep); join them before the AV channel
             // goes. A writer stuck in avSendIOCtrl is aborted by releaseOnce (avSendIOCtrlExit) afterwards.
             val ioSleepMs = maxOf(
@@ -778,6 +906,14 @@ internal class TutkCameraLink(
         synchronized(releaseLock) {
             val a = av
             val s = if (sid >= 0) sid else sid0
+            val sendIdx = avSendIndex
+            if (sendIdx >= 0) {
+                avSendIndex = -1
+                native.servStop(sendIdx)
+            }
+            if (talkThreadStarted.get() && s >= 0) {
+                native.servExit(s, TalkbackCodec.TUTK_TALK_CHANNEL)
+            }
             val doAv = a >= 0 && avReleased.compareAndSet(false, true)
             val doSid = s >= 0 && sidReleased.compareAndSet(false, true)
             if (doAv || doSid) native.stop(if (doAv) a else -1, if (doSid) s else -1)
@@ -845,7 +981,10 @@ internal class TutkCameraLink(
         const val AUDIO_BUF_SIZE = 1024
         const val IOCTRL_BUF_SIZE = 8192
         const val FRAME_INFO_SIZE = 24
-        private val IO_THREADS = listOf("rx", "rxa", "rxc", "tx")
+        const val TALK_QUEUE_CAPACITY = 64
+        const val TALK_SERV_START_RETRIES = 3
+        const val TALK_SERV_RETRY_SLEEP_MS = 100L
+        private val IO_THREADS = listOf("rx", "rxa", "rxc", "tx", "txa")
 
         // Vendor audio loop ends on these avRecvAudioData codes; the IOCTRL loops also on avSendIOCtrlExit.
         val AUDIO_END_CODES: Set<Int> = setOf(

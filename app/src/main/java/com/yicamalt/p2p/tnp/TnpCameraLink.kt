@@ -1,5 +1,5 @@
 // FILE: TnpCameraLink.kt
-// VERSION: 0.4.0
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
 //   PURPOSE: One TNP/CS2 PPPP session per camera, vendor call order.
 //   SCOPE: connect (PPPP_Connect / WakeUp_And_Connect) with the device_info DID, session check and mode mapping,
@@ -8,8 +8,8 @@
 //     timeouts, thread guard (any Throwable -> Failed(INTERNAL)), bounded idempotent teardown, in-session
 //     resolution requests (4881) through the single writer, 4882 abilityRet -> LinkCapabilities, generic IOCTRL
 //     send (archive commands) through the single writer after the burst, non-consumed ch0 replies on ioCtrlReplies,
-//     one link-wide useCount shared by 4881 and archive commands.
-//   DEPENDS: M-P2P-NATIVE (PpppNative, PpppCodes), M-STREAM-CORE (CameraLink, TnpCodec, IoCtrlMessages, YiP2pAuth),
+//     one link-wide useCount shared by 4881 and archive commands, and Phase 12 half-duplex talk-back (848/849 + ch1).
+//   DEPENDS: M-P2P-NATIVE (PpppNative, PpppCodes), M-STREAM-CORE (CameraLink, TnpCodec, TalkbackCodec, IoCtrlMessages, YiP2pAuth),
 //     M-P2P-CREDS (P2pCredentials)
 //   LINKS: M-TNP-LINK, V-M-TNP-LINK
 //   ROLE: RUNTIME
@@ -32,6 +32,7 @@ import com.yicamalt.stream.LinkIoCtrlReply
 import com.yicamalt.stream.LinkMode
 import com.yicamalt.stream.LinkOptions
 import com.yicamalt.stream.LinkState
+import com.yicamalt.stream.TalkbackCodec
 import com.yicamalt.stream.TnpCodec
 import com.yicamalt.stream.VideoUnit
 import com.yicamalt.stream.VideoUnitSink
@@ -53,6 +54,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Cipher
 
 // START_MODULE_MAP
 //   TnpCameraLink - CameraLink over PpppNative: start(sink) spawns the link threads, close(reason) tears down.
@@ -65,6 +67,7 @@ import java.util.concurrent.atomic.AtomicInteger
 //   TnpCameraLink.requestResolution - queues 4881 [res, useCount from the link-wide counter] on the writer; null if
 //     not connected.
 //   TnpCameraLink.sendIoCtrl - queues any IOCTRL (current header version, next command number) after the burst.
+//   TnpCameraLink.startTalk / sendTalkAudio / stopTalk - half-duplex talk-back (848/849 + ch1 AES-ECB packet).
 //   TnpCameraLink.ioCtrlReplies - authResult-0 ch0 replies other than 4882 / 9033 (hot, buffer 16 drop-oldest).
 //   TnpCameraLink.nextUseCount - link-wide useCount (3, 4, ... after the burst's fixed 1 / 2); null before the burst.
 //   TnpCameraLink.transportBigEndian - true. setStreamMode keeps the default: TNP has no no-data limit after the
@@ -73,7 +76,9 @@ import java.util.concurrent.atomic.AtomicInteger
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 04-00: record readers ch4/5/7 (vendor TnpCamera.startThread), generic IOCTRL send
+//   LAST_CHANGE: v0.5.0 - GSD plan 12-01 Task 2: added half-duplex talk-back (startTalk 848, sendTalkAudio ch1
+//     with AES-ECB when headerVersion >= 2, stopTalk 849) and clean stop in teardown.
+//   PREVIOUS: v0.4.0 - GSD plan 04-00: record readers ch4/5/7 (vendor TnpCamera.startThread), generic IOCTRL send
 //     via the single writer after the burst, non-consumed ch0 replies on ioCtrlReplies, one link-wide useCount shared
 //     by 4881 and archive commands; burst unchanged.
 //   PREVIOUS: v0.3.0 - GSD plan 03-02: ch1 audio -> AudioUnitSink (encrypted = header version >= 2), requestResolution
@@ -128,7 +133,11 @@ internal class TnpCameraLink(
         val ioJoinMarginMs: Long = 200,
     )
 
-    private class TxItem(val bytes: ByteArray, val done: CountDownLatch? = null)
+    private class TxItem(
+        val bytes: ByteArray,
+        val done: CountDownLatch? = null,
+        val channel: Int = TnpCodec.CH_COMMAND,
+    )
 
     private class ReaderExit(val exit: String, val code: Int) : RuntimeException(null, null, false, false)
 
@@ -177,6 +186,8 @@ internal class TnpCameraLink(
     @Volatile private var burstAtMs = -1L
     @Volatile private var headerVersion = DEFAULT_HEADER_VERSION
     @Volatile private var firstResolution = 0
+    @Volatile private var talkActive = false
+    private val talkCipher: Cipher? by lazy { TalkbackCodec.buildAudioEncryptCipher(credentials.password) }
 
     // START_CONTRACT: start
     //   PURPOSE: Begin the session without blocking the caller.
@@ -276,6 +287,66 @@ internal class TnpCameraLink(
         )
         return queued
         // END_BLOCK_SEND_IOCTRL
+    }
+
+    // START_CONTRACT: startTalk
+    //   PURPOSE: Enable half-duplex talk-back by queueing IOCTRL 848 (talkMode = 1 BE) on the single writer.
+    //   INPUTS: none
+    //   OUTPUTS: { Boolean - true when queued and talkActive set }
+    //   SIDE_EFFECTS: one txQueue.offer; sets talkActive = true; one BLOCK_TALKBACK_START log line
+    //   LINKS: M-TNP-LINK, TalkbackCodec.speakerStart
+    // END_CONTRACT: startTalk
+    override fun startTalk(): Boolean {
+        // START_BLOCK_TALKBACK_START
+        if (!canSend()) {
+            Timber.d("[P2P][tnp][BLOCK_TALKBACK_START] cam=%d queued=false", camIndex)
+            return false
+        }
+        val queued = txQueue.offer(
+            TxItem(buildCommand(TalkbackCodec.IOCTRL_SPEAKER_START, TalkbackCodec.speakerStart(bigEndian = true))),
+        )
+        if (queued) talkActive = true
+        Timber.d("[P2P][tnp][BLOCK_TALKBACK_START] cam=%d queued=%b", camIndex, queued)
+        return queued
+        // END_BLOCK_TALKBACK_START
+    }
+
+    // START_CONTRACT: sendTalkAudio
+    //   PURPOSE: Packetize one ADTS AAC frame for TNP ch=1 (32B header + AES-ECB 16B blocks if headerVersion >= 2) and queue on txQueue.
+    //   INPUTS: { adtsFrame: ByteArray, timestampMs: Int }
+    //   OUTPUTS: { Boolean - true when queued; false when not connected or talkActive is false }
+    //   SIDE_EFFECTS: one txQueue.offer on CH_AUDIO
+    //   LINKS: M-TNP-LINK, TalkbackCodec.encodeTnpAudioPacket
+    // END_CONTRACT: sendTalkAudio
+    override fun sendTalkAudio(adtsFrame: ByteArray, timestampMs: Int): Boolean {
+        // START_BLOCK_TALKBACK_SEND
+        if (!canSend() || !talkActive) return false
+        val packet = TalkbackCodec.encodeTnpAudioPacket(headerVersion, timestampMs, adtsFrame, talkCipher)
+        return txQueue.offer(TxItem(packet, channel = TnpCodec.CH_AUDIO))
+        // END_BLOCK_TALKBACK_SEND
+    }
+
+    // START_CONTRACT: stopTalk
+    //   PURPOSE: Disable half-duplex talk-back by clearing talkActive and queueing IOCTRL 849 (8 zero bytes).
+    //   INPUTS: none
+    //   OUTPUTS: { Boolean - true when 849 was queued }
+    //   SIDE_EFFECTS: clears talkActive; one txQueue.offer; one BLOCK_TALKBACK_STOP log line
+    //   LINKS: M-TNP-LINK, TalkbackCodec.speakerStop
+    // END_CONTRACT: stopTalk
+    override fun stopTalk(): Boolean {
+        // START_BLOCK_TALKBACK_STOP
+        val wasActive = talkActive
+        talkActive = false
+        if (!wasActive || !canSend()) {
+            Timber.d("[P2P][tnp][BLOCK_TALKBACK_STOP] cam=%d wasActive=%b queued=false", camIndex, wasActive)
+            return false
+        }
+        val queued = txQueue.offer(
+            TxItem(buildCommand(TalkbackCodec.IOCTRL_SPEAKER_STOP, TalkbackCodec.speakerStop())),
+        )
+        Timber.d("[P2P][tnp][BLOCK_TALKBACK_STOP] cam=%d wasActive=%b queued=%b", camIndex, wasActive, queued)
+        return queued
+        // END_BLOCK_TALKBACK_STOP
     }
 
     // START_CONTRACT: close
@@ -405,7 +476,7 @@ internal class TnpCameraLink(
                 item.done?.countDown()
                 continue
             }
-            val r = native.write(h, TnpCodec.CH_COMMAND, item.bytes, item.bytes.size)
+            val r = native.write(h, item.channel, item.bytes, item.bytes.size)
             item.done?.countDown()
             if (r < 0 && !stopping && !closing.get()) {
                 failWith(LinkError(PpppCodes.classify(r), r), REASON_ERROR)
@@ -691,6 +762,10 @@ internal class TnpCameraLink(
         var snapshot: List<Thread> = emptyList()
         var released = "now"
         try {
+            if (talkActive && handle >= 0 && !handleClosed.get()) {
+                talkActive = false
+                txQueue.offer(TxItem(buildCommand(TalkbackCodec.IOCTRL_SPEAKER_STOP, TalkbackCodec.speakerStop())))
+            }
             if (streaming && handle >= 0 && !handleClosed.get()) {
                 val done = CountDownLatch(1)
                 txQueue.offer(TxItem(buildCommand(IoCtrlMessages.STOP, IoCtrlMessages.stop()), done))

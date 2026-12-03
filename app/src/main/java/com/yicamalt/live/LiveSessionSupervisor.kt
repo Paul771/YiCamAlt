@@ -1,10 +1,11 @@
 // FILE: LiveSessionSupervisor.kt
-// VERSION: 0.4.0
+// VERSION: 0.4.3
 // START_MODULE_CONTRACT
 //   PURPOSE: One live screen's session owner: one link at a time, bounded reconnect, network events, stall watchdog,
 //     quality requests and the background-resume rule (D-01..D-03, D-10, LIVE-04/05/10/11).
 //   SCOPE: start / retry / stop / onForeground / setQuality; classify(LinkError), classifyClosed(reason);
-//     Phase 4: setStreamMode (mode-aware stall window), liveEpoch, ioCtrlReplies, archivePort.
+//     Phase 4: setStreamMode (mode-aware stall window), liveEpoch, ioCtrlReplies, archivePort;
+//     Phase 11: commandPort; Phase 12: talkbackPort + clean talk-back stop on disconnect/teardown.
 //   DEPENDS: M-STREAM-CORE (CameraLink ports), M-P2P-CREDS, live/LiveSessionTypes.kt, QualityController, ResumePolicy
 //   LINKS: M-LIVE-SESSION, V-M-LIVE-SESSION
 //   ROLE: RUNTIME
@@ -48,7 +49,8 @@ import timber.log.Timber
 
 // START_MODULE_MAP
 //   LiveSessionSupervisor - state / qualityState / currentLinkState; start, retry, stop, onForeground, setQuality;
-//     liveEpoch, ioCtrlReplies, setStreamMode, archivePort, commandPort (internal accessors for SupervisorArchivePort / SupervisorCommandPort);
+//     liveEpoch, ioCtrlReplies, setStreamMode, archivePort, commandPort, talkbackPort (internal accessors for
+//     SupervisorArchivePort / SupervisorCommandPort / SupervisorTalkbackPort);
 //     archiveStallCount - links closed by the ARCHIVE-mode stall watchdog so far (monotonic).
 //   LiveSessionSupervisor.Timing - backoff 2/5/10/20 s, 5 attempts, auth 2 s, kick 10 s, stall 10 s (archive 35 s),
 //     drain 5 s, ...
@@ -57,7 +59,9 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.2 - GSD plan 11-02 Task 1: added commandPort(transport) returning SupervisorCommandPort.
+//   LAST_CHANGE: v0.4.3 - GSD plan 12-01 Task 2: added talkbackPort(transport) returning SupervisorTalkbackPort
+//     and guaranteed stopTalk() on link disconnect or supervisor stop.
+//   PREVIOUS: v0.4.2 - GSD plan 11-02 Task 1: added commandPort(transport) returning SupervisorCommandPort.
 //   PREVIOUS: v0.4.1 - GSD plan 10-01: stop() updates _linkState to terminal after target.close() so
 //     currentLinkState reflects link drain for GridCoordinator.prepareHandoff().
 //   PREVIOUS: v0.4.0 - GSD plan 04-10 (W-2c): A link closed by the stall watchdog while the stream mode was
@@ -209,6 +213,7 @@ class LiveSessionSupervisor(
         val target = link ?: previousLink
         if (target != null) {
             closer.launch {
+                target.stopTalk()
                 target.close(reason)
                 if (!isTerminal(target.state.value)) {
                     target.state.first { isTerminal(it) || !isCurrent(my) }
@@ -291,6 +296,16 @@ class LiveSessionSupervisor(
     // END_CONTRACT: commandPort
     fun commandPort(transport: TransportType): CommandLinkPort =
         SupervisorCommandPort(this, transport)
+
+    // START_CONTRACT: talkbackPort
+    //   PURPOSE: Narrow half-duplex talk-back view of this supervisor's current session.
+    //   INPUTS: { transport: TransportType - camera transport }
+    //   OUTPUTS: { TalkbackLinkPort - SupervisorTalkbackPort }
+    //   SIDE_EFFECTS: none
+    //   LINKS: SupervisorTalkbackPort, M-LIVE-SESSION
+    // END_CONTRACT: talkbackPort
+    fun talkbackPort(transport: TransportType): TalkbackLinkPort =
+        SupervisorTalkbackPort(this, transport)
 
     internal fun liveLinkOrNull(): CameraLink? = liveLink
 
@@ -520,7 +535,10 @@ class LiveSessionSupervisor(
         }
         if (mine) session.release()
         previousLink = link
-        if (liveLink === link) liveLink = null
+        if (liveLink === link) {
+            link.stopTalk()
+            liveLink = null
+        }
         return outcome
     }
 
@@ -539,6 +557,9 @@ class LiveSessionSupervisor(
                 launch {
                     link.state.collect { s ->
                         _linkState.value = s
+                        if (s !is LinkState.Connected && s !is LinkState.Streaming && liveLink === link) {
+                            link.stopTalk()
+                        }
                         if (s is LinkState.Streaming && !w.live) {
                             w.live = true
                             w.mode = s.info.mode
