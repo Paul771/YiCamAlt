@@ -1,13 +1,14 @@
 // FILE: LiveViewModel.kt
-// VERSION: 0.5.0
+// VERSION: 0.7.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Screen state of the live view over LiveSessionSupervisor (M-UI-LIVEVIEW view model).
 //   SCOPE: badge mapping (D-04), auto-connect on open, sound (D-05, D-07), HD/SD (D-06, D-07), snapshot, debug line,
 //     lifecycle stop / resume (D-10), decoder / audio outputs behind injectable ports; Phase 4 archive state and
 //     actions over ArchiveCoordinator (SD-01..SD-05, D-01..D-07); Phase 8 recording over RecordingCoordinator
-//     (REC-01/REC-02: toggle, REC_* texts, RecordingSaved event, D-02..D-05 wiring).
+//     (REC-01/REC-02: toggle, REC_* texts, RecordingSaved event, D-02..D-05 wiring); Phase 11 PTZ/IR/LED controls;
+//     Phase 12 half-duplex Push-to-Talk (TB-01, TB-02) over TalkbackLinkPort + TalkbackAudioEngine.
 //   DEPENDS: M-LIVE-SESSION, M-SD-ARCHIVE (via ArchiveCoordinator), M-LIVE-RECORD, M-MEDIA-RECORD (RecordingStore /
-//     Mp4Recorder / taps), M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-SNAPSHOT, M-P2P-CREDS, M-STREAM-CORE
+//     Mp4Recorder / taps), M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-TALKBACK, M-MEDIA-SNAPSHOT, M-P2P-CREDS, M-STREAM-CORE
 //   LINKS: M-UI-LIVEVIEW, V-M-UI-LIVEVIEW
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
@@ -39,6 +40,7 @@ import com.yicamalt.live.RecordingCoordinator
 import com.yicamalt.live.RecordingErrorKind
 import com.yicamalt.live.RecordingState
 import com.yicamalt.live.SupervisorState
+import com.yicamalt.live.TalkbackLinkPort
 import com.yicamalt.media.AacDecoder
 import com.yicamalt.media.AudioOutStatus
 import com.yicamalt.media.DecoderStatus
@@ -48,6 +50,7 @@ import com.yicamalt.media.RecordingStore
 import com.yicamalt.media.RecordingVideoTap
 import com.yicamalt.media.SnapshotResult
 import com.yicamalt.media.SnapshotStore
+import com.yicamalt.media.TalkbackAudioEngine
 import com.yicamalt.media.VideoDecoder
 import com.yicamalt.media.VideoSize
 import com.yicamalt.stream.AacConfig
@@ -98,12 +101,17 @@ import javax.inject.Inject
 //   LiveViewModel - open / closeScreen / onStop / onStart / connect / retry / toggleMute / toggleQuality /
 //     toggleRecording (D-01..D-05 wiring) / toggleDebug / attachSurface / detachSurface / saveSnapshot;
 //     onPtzDrag / onPtzRelease / setIrMode / setStatusLed (Phase 11 CTRL-03..CTRL-05);
+//     startTalk / stopTalk / onTalkPermissionResult / dismissTalkPermissionError (Phase 12 TB-01, TB-02);
 //     archive StateFlow + archiveSeek / archiveTogglePause / archiveGoLive / archiveRetry / archiveOpenDays /
 //     archiveCloseDays / archiveSelectDay; openAt (event -> SD jump, EVT-04).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.6.0 - GSD plan 11-02 (CTRL-03..CTRL-05): wired CommandLinkPort per open(), throttled onPtzDrag,
+//   LAST_CHANGE: v0.7.0 - GSD plan 12-03 Task 1 (TB-01, TB-02): added talkbackEngine() in LiveEnvironment,
+//     talkVisible/holdingTalk/talkPermissionDenied in LiveViewUi, half-duplex startTalk/stopTalk (mutes downlink
+//     without AudioTrack teardown and restores only if unmuted before talk), onTalkPermissionResult,
+//     dismissTalkPermissionError, and guaranteed stopTalk() in onStop/closeScreen/onCleared.
+//   PREVIOUS: v0.6.0 - GSD plan 11-02 (CTRL-03..CTRL-05): wired CommandLinkPort per open(), throttled onPtzDrag,
 //     guaranteed onPtzRelease() (also on onStop/closeScreen), ptzSupported/irMode/statusLedEnabled/settingsBusy in
 //     LiveViewUi, setIrMode/setStatusLed dispatch, and 817/4898/4877 reply sync with value-free [LiveView][ctrl] logs.
 //   PREVIOUS: v0.5.0 - GSD plan 08-03 Task 2: recording wired end-to-end at the ViewModel layer (REC-01/REC-02).
@@ -183,6 +191,8 @@ open class LiveEnvironment @Inject constructor() {
     open fun freeBytes(): Long =
         runCatching { StatFs(Environment.getExternalStorageDirectory().absolutePath).availableBytes }
             .getOrDefault(0L)
+    open fun talkbackEngine(onAdtsFrame: (ByteArray, Int) -> Unit): TalkbackAudioEngine =
+        TalkbackAudioEngine(onAdtsFrame)
 }
 
 enum class BadgeTone { NEUTRAL, GOOD, WARN, ERROR }
@@ -216,6 +226,10 @@ data class LiveViewUi(
     val irMode: IrMode = IrMode.AUTO,
     val statusLedEnabled: Boolean = true,
     val settingsBusy: Boolean = false,
+    // Phase 12 half-duplex Push-to-Talk (TB-01, TB-02)
+    val talkVisible: Boolean = false,
+    val holdingTalk: Boolean = false,
+    val talkPermissionDenied: Boolean = false,
 )
 
 sealed interface LiveEvent {
@@ -336,6 +350,11 @@ class LiveViewModel @Inject constructor(
     private var ptzLastSentAtMs = Long.MIN_VALUE / 2
     private var ptzPendingDirection: PtzDirection? = null
     private var ptzThrottleJob: Job? = null
+    private var talkbackPort: TalkbackLinkPort? = null
+    private var talkEngine: TalkbackAudioEngine? = null
+    private var holdingTalk = false
+    private var talkPermissionDenied = false
+    private var wasUnmutedBeforeTalk = false
 
     // START_CONTRACT: open
     //   PURPOSE: Bind the screen to one camera and connect at once (auto-connect, D-04).
@@ -385,6 +404,10 @@ class LiveViewModel @Inject constructor(
         supervisor = sup
         val port = sup.commandPort(c?.transport ?: TransportType.UNKNOWN)
         commandPort = port
+        talkbackPort = sup.talkbackPort(c?.transport ?: TransportType.UNKNOWN)
+        holdingTalk = false
+        talkPermissionDenied = false
+        wasUnmutedBeforeTalk = false
         ptzActiveDirection = PtzDirection.STOP
         ptzLastSentAtMs = Long.MIN_VALUE / 2
         ptzPendingDirection = null
@@ -473,12 +496,17 @@ class LiveViewModel @Inject constructor(
     // END_CONTRACT: closeScreen
     fun closeScreen() {
         // START_BLOCK_LIFECYCLE
-        val sup = supervisor ?: return
+        val sup = supervisor ?: run {
+            stopTalk()
+            return
+        }
         Timber.d("[LiveView][vm][BLOCK_LIFECYCLE] event=screen-left")
+        stopTalk()
         if (ptzActiveDirection != PtzDirection.STOP) onPtzRelease()
         ptzThrottleJob?.cancel()
         ptzThrottleJob = null
         commandPort = null
+        talkbackPort = null
         supervisor = null
         // D-03 screen-left: the coordinator auto-stops + finalizes; its teardown survives the scope cancellation
         // below (close() is ordered before sup.stop per the plan's BLOCK_LIFECYCLE shape).
@@ -500,6 +528,7 @@ class LiveViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        stopTalk()
         closeScreen()
         super.onCleared()
     }
@@ -512,8 +541,12 @@ class LiveViewModel @Inject constructor(
     //   LINKS: LiveSessionSupervisor.stop, ResumePolicy
     // END_CONTRACT: onStop
     fun onStop() {
-        val sup = supervisor ?: return
+        val sup = supervisor ?: run {
+            stopTalk()
+            return
+        }
         Timber.d("[LiveView][vm][BLOCK_LIFECYCLE] event=background")
+        stopTalk()
         if (ptzActiveDirection != PtzDirection.STOP) onPtzRelease()
         muteAndReleaseAudio()
         coordinator?.onBackground()
@@ -574,6 +607,99 @@ class LiveViewModel @Inject constructor(
         val out = audioSwitch.target
         audioSwitch.target = null
         out?.release()
+    }
+
+    // START_CONTRACT: startTalk
+    //   PURPOSE: Start half-duplex Push-to-Talk (TB-01): mute downlink without tearing down AudioTrack, send
+    //     SPEAKERSTART via TalkbackLinkPort, and start TalkbackAudioEngine.
+    //   INPUTS: none
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: mutes DefaultMediaSession + LiveAudioOutput, starts TalkbackLinkPort + TalkbackAudioEngine,
+    //     sets holdingTalk = true, logs BLOCK_TALK_START.
+    //   LINKS: TalkbackLinkPort, TalkbackAudioEngine, M-UI-LIVEVIEW, T-12-06
+    // END_CONTRACT: startTalk
+    fun startTalk() {
+        // START_BLOCK_TALK_START
+        val isLive = supervisor?.state?.value is SupervisorState.Live
+        val port = talkbackPort
+        if (!isLive || holdingTalk || port?.isLive() != true) return
+        val unmutedBefore = !muted
+        wasUnmutedBeforeTalk = unmutedBefore
+        if (unmutedBefore) {
+            current?.setMuted(true)
+            audioSwitch.target?.setMuted(true)
+        }
+        if (!port.startTalk()) {
+            if (unmutedBefore && !muted) {
+                audioSwitch.target?.setMuted(false)
+                current?.setMuted(false)
+            }
+            wasUnmutedBeforeTalk = false
+            return
+        }
+        val engine = env.talkbackEngine { frame, ts ->
+            talkbackPort?.sendAudio(frame, ts)
+        }
+        talkEngine = engine
+        holdingTalk = true
+        talkPermissionDenied = false
+        engine.start()
+        Timber.d("[LiveView][talk][BLOCK_TALK_START] downlinkMuted=%b", unmutedBefore)
+        refresh()
+        // END_BLOCK_TALK_START
+    }
+
+    // START_CONTRACT: stopTalk
+    //   PURPOSE: Idempotently stop Push-to-Talk (TB-01): stop/release TalkbackAudioEngine, send SPEAKERSTOP via
+    //     TalkbackLinkPort, and restore downlink audio only if it was unmuted before startTalk().
+    //   INPUTS: none
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: stops/releases TalkbackAudioEngine, calls TalkbackLinkPort.stopTalk(), restores downlink
+    //     mute state if applicable, logs BLOCK_TALK_STOP.
+    //   LINKS: TalkbackLinkPort, TalkbackAudioEngine, M-UI-LIVEVIEW, T-12-06
+    // END_CONTRACT: stopTalk
+    fun stopTalk() {
+        // START_BLOCK_TALK_STOP
+        val engine = talkEngine
+        val wasHolding = holdingTalk
+        if (!wasHolding && engine == null) return
+        talkEngine = null
+        holdingTalk = false
+        engine?.stop()
+        engine?.release()
+        if (wasHolding) {
+            talkbackPort?.stopTalk()
+        }
+        val restoreUnmute = wasUnmutedBeforeTalk && !muted
+        wasUnmutedBeforeTalk = false
+        if (restoreUnmute) {
+            audioSwitch.target?.setMuted(false)
+            current?.setMuted(false)
+        }
+        Timber.d("[LiveView][talk][BLOCK_TALK_STOP] restoredAudio=%b", restoreUnmute)
+        refresh()
+        // END_BLOCK_TALK_STOP
+    }
+
+    // START_CONTRACT: onTalkPermissionResult
+    //   PURPOSE: Record RECORD_AUDIO runtime permission outcome (TB-02) without auto-starting AudioRecord.
+    //   INPUTS: { granted: Boolean }
+    //   OUTPUTS: { Unit }
+    //   SIDE_EFFECTS: updates talkPermissionDenied and refreshes UI; logs BLOCK_TALK_PERM.
+    //   LINKS: M-UI-LIVEVIEW, T-12-07
+    // END_CONTRACT: onTalkPermissionResult
+    fun onTalkPermissionResult(granted: Boolean) {
+        // START_BLOCK_TALK_PERM
+        talkPermissionDenied = !granted
+        Timber.d("[LiveView][talk][BLOCK_TALK_PERM] granted=%b", granted)
+        refresh()
+        // END_BLOCK_TALK_PERM
+    }
+
+    fun dismissTalkPermissionError() {
+        if (!talkPermissionDenied) return
+        talkPermissionDenied = false
+        refresh()
     }
 
     // START_CONTRACT: onPtzDrag
@@ -924,6 +1050,9 @@ class LiveViewModel @Inject constructor(
             irMode = irMode,
             statusLedEnabled = statusLedEnabled,
             settingsBusy = settingsBusy,
+            talkVisible = live && !_archive.value.inArchive,
+            holdingTalk = holdingTalk,
+            talkPermissionDenied = talkPermissionDenied,
         )
     }
 

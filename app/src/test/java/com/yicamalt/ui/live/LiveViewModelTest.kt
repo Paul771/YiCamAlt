@@ -50,6 +50,10 @@ import com.yicamalt.media.RecordingSpec
 import com.yicamalt.media.RecordingVideoTap
 import com.yicamalt.media.SnapshotResult
 import com.yicamalt.media.SnapshotStore
+import com.yicamalt.media.TalkbackAudioEngine
+import com.yicamalt.media.TalkbackCaptureSession
+import com.yicamalt.media.TalkbackEncoderSession
+import com.yicamalt.media.TalkbackPoster
 import com.yicamalt.media.VideoSize
 import com.yicamalt.stream.AacConfig
 import com.yicamalt.stream.DecodableFrame
@@ -109,7 +113,9 @@ import java.time.ZoneOffset
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.5.0 - GSD plan 11-02 Task 3: added START_BLOCK_CAMERA_CONTROL_TESTS (ptzSupported gating,
+//   LAST_CHANGE: v0.6.0 - GSD plan 12-03 Task 1: added START_BLOCK_TALKBACK_TESTS (PTT start/stop, downlink
+//     mute/restore without AudioTrack teardown, onStop/closeScreen/onCleared cleanup, permission-denied state).
+//   PREVIOUS: v0.5.0 - GSD plan 11-02 Task 3: added START_BLOCK_CAMERA_CONTROL_TESTS (ptzSupported gating,
 //     PTZ drag throttling, guaranteed PTZ_STOP on release & onStop, IR 3-state, Status LED toggle, 817 sync, RedactionScanner).
 //   PREVIOUS: v0.4.0 - GSD plan 08-03 Task 2: recording suite added (START_BLOCK_RECORDING_TESTS): the VM
 //     constructor gained the RecordingStore (fake supplied by newVm), FakeLiveEnvironment overrides the recording
@@ -147,11 +153,74 @@ private class FakeAudioOutput : LiveAudioOutput {
     override val status = MutableStateFlow<AudioOutStatus>(AudioOutStatus.Idle)
     var frames = 0
     var releaseCalls = 0
+    val mutedCalls = mutableListOf<Boolean>()
+    override fun setMuted(muted: Boolean) {
+        mutedCalls += muted
+    }
     override fun release() {
         releaseCalls++
     }
     override fun onAacFrame(config: AacConfig, frame: ByteArray, ptsUs: Long) {
         frames++
+    }
+}
+
+private class ImmediateTalkbackPoster : TalkbackPoster {
+    var postCalls = 0
+    var quitCalls = 0
+    override fun post(block: () -> Unit): Boolean {
+        postCalls++
+        block()
+        return true
+    }
+    override fun isCurrentThread(): Boolean = true
+    override fun quit() {
+        quitCalls++
+    }
+}
+
+private class FakeTalkbackCapture : TalkbackCaptureSession {
+    var startCalls = 0
+    var stopCalls = 0
+    var releaseCalls = 0
+    private var reads = 0
+    override fun start() {
+        startCalls++
+    }
+    override fun read(buf: ByteArray, size: Int): Int {
+        if (reads >= 1) return -1
+        reads++
+        buf.fill(0x22, 0, size)
+        return size
+    }
+    override fun stop() {
+        stopCalls++
+    }
+    override fun release() {
+        releaseCalls++
+    }
+}
+
+private class FakeTalkbackEncoder : TalkbackEncoderSession {
+    var startCalls = 0
+    var stopCalls = 0
+    var releaseCalls = 0
+    override fun start() {
+        startCalls++
+    }
+    override fun encode(
+        pcm: ByteArray,
+        size: Int,
+        ptsUs: Long,
+        onFrame: (rawAac: ByteArray, isConfig: Boolean, ptsUs: Long) -> Unit,
+    ) {
+        onFrame(byteArrayOf(0x01, 0x02, 0x03), false, ptsUs)
+    }
+    override fun stop() {
+        stopCalls++
+    }
+    override fun release() {
+        releaseCalls++
     }
 }
 
@@ -166,6 +235,9 @@ private class FakeLiveEnvironment(
     val audioTaps = mutableListOf<RecordingAudioTap>()
     var rec: FakeMp4Recorder? = null
     var freeBytesValue: Long = 1L * 1024 * 1024 * 1024 // 1 GiB: the D-05 pre-flight passes by default.
+    val talkbackPosters = mutableListOf<ImmediateTalkbackPoster>()
+    val talkbackCaptures = mutableListOf<FakeTalkbackCapture>()
+    val talkbackEncoders = mutableListOf<FakeTalkbackEncoder>()
     override val io: CoroutineDispatcher get() = dispatcher
     override fun now(): Long = scheduler.currentTime
     override fun wallNow(): Long = Instant.parse("2026-10-30T09:00:00Z").toEpochMilli() + scheduler.currentTime
@@ -178,6 +250,17 @@ private class FakeLiveEnvironment(
     override fun videoTap(recorder: Mp4Recorder): RecordingVideoTap = RecordingVideoTap(null, recorder).also { videoTaps += it }
     override fun audioTap(recorder: Mp4Recorder): RecordingAudioTap = RecordingAudioTap(null, recorder).also { audioTaps += it }
     override fun freeBytes(): Long = freeBytesValue
+    override fun talkbackEngine(onAdtsFrame: (ByteArray, Int) -> Unit): TalkbackAudioEngine {
+        val poster = ImmediateTalkbackPoster().also { talkbackPosters += it }
+        val capture = FakeTalkbackCapture().also { talkbackCaptures += it }
+        val encoder = FakeTalkbackEncoder().also { talkbackEncoders += it }
+        return TalkbackAudioEngine(
+            onAdtsFrame = onAdtsFrame,
+            posterFactory = { poster },
+            captureFactory = { capture },
+            encoderFactory = { encoder },
+        )
+    }
 }
 
 private class FakeSnapshotStore : SnapshotStore {
@@ -1157,4 +1240,122 @@ class LiveViewModelTest {
         scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(LIVE_DEVICE_ID) + LIVE_SECRETS)
     }
     // END_BLOCK_CAMERA_CONTROL_TESTS
+
+    // START_BLOCK_TALKBACK_TESTS
+    @Test
+    fun `startTalk mutes downlink without AudioTrack release and stopTalk restores downlink`() = vmTest {
+        val v = liveVm()
+        assertTrue(v.snap().talkVisible)
+        assertFalse(v.snap().holdingTalk)
+
+        // Unmute downlink first so AudioOutput is created and active
+        v.toggleMute()
+        assertFalse(v.snap().muted)
+        val audioOut = env.audios.single()
+        assertEquals(0, audioOut.releaseCalls)
+
+        // Start talk-back: mutes downlink without releasing AudioOutput, starts link + engine
+        v.startTalk()
+        assertTrue(v.snap().holdingTalk)
+        assertEquals(1, link.startTalkCalls)
+        assertEquals(1, env.talkbackCaptures.single().startCalls)
+        assertTrue(link.sentTalkAudio.isNotEmpty())
+        assertEquals(listOf(true), audioOut.mutedCalls)
+        assertEquals(0, audioOut.releaseCalls)
+        // Downlink AAC frames are dropped while DefaultMediaSession is muted
+        link.audioSinkSet!!.onAudioUnit(aacUnit())
+        assertEquals(0, audioOut.frames)
+        recorder.assertMarkerAppeared("BLOCK_TALK_START")
+
+        // Stop talk-back: stops engine + link and restores downlink mute=false
+        v.stopTalk()
+        assertFalse(v.snap().holdingTalk)
+        assertFalse(v.snap().muted)
+        assertEquals(1, link.stopTalkCalls)
+        assertEquals(1, env.talkbackCaptures.single().releaseCalls)
+        assertEquals(1, env.talkbackPosters.single().quitCalls)
+        assertEquals(listOf(true, false), audioOut.mutedCalls)
+        assertEquals(0, audioOut.releaseCalls)
+        link.audioSinkSet!!.onAudioUnit(aacUnit())
+        assertEquals(1, audioOut.frames)
+        recorder.assertMarkerAppeared("BLOCK_TALK_STOP")
+        scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(LIVE_DEVICE_ID) + LIVE_SECRETS)
+    }
+
+    @Test
+    fun `startTalk when downlink already muted keeps downlink muted after stopTalk`() = vmTest {
+        val v = liveVm()
+        assertTrue(v.snap().muted)
+
+        v.startTalk()
+        assertTrue(v.snap().holdingTalk)
+        assertEquals(1, link.startTalkCalls)
+
+        v.stopTalk()
+        assertFalse(v.snap().holdingTalk)
+        assertTrue(v.snap().muted)
+        assertEquals(1, link.stopTalkCalls)
+        assertTrue(env.audios.isEmpty())
+    }
+
+    @Test
+    fun `onStop, closeScreen, and onCleared stop active talk-back cleanly`() = vmTest {
+        // 1. onStop()
+        val v = liveVm()
+        v.startTalk()
+        assertTrue(v.snap().holdingTalk)
+        v.onStop()
+        runCurrent()
+        assertFalse(v.snap().holdingTalk)
+        assertTrue(link.stopTalkCalls >= 1)
+        assertEquals(1, env.talkbackCaptures.last().releaseCalls)
+
+        // 2. closeScreen()
+        v.onStart()
+        runCurrent()
+        link.flow.value = LinkState.Streaming(tnpLan, authOk = true)
+        runCurrent()
+        v.startTalk()
+        assertTrue(v.snap().holdingTalk)
+        v.closeScreen()
+        runCurrent()
+        assertFalse(v.snap().holdingTalk)
+        assertTrue(link.stopTalkCalls >= 1)
+        assertEquals(1, env.talkbackCaptures.last().releaseCalls)
+
+        // 3. onCleared() via ViewModelStore.clear()
+        v.open(LIVE_DEVICE_ID, "Кухня")
+        runCurrent()
+        link.flow.value = LinkState.Streaming(tnpLan, authOk = true)
+        runCurrent()
+        v.startTalk()
+        assertTrue(v.snap().holdingTalk)
+        val store = androidx.lifecycle.ViewModelStore()
+        store.put("live", v)
+        store.clear()
+        runCurrent()
+        assertFalse(v.snap().holdingTalk)
+        assertTrue(link.stopTalkCalls >= 1)
+        assertEquals(1, env.talkbackCaptures.last().releaseCalls)
+    }
+
+    @Test
+    fun `onTalkPermissionResult and dismissTalkPermissionError update talkPermissionDenied`() = vmTest {
+        val v = liveVm()
+        assertFalse(v.snap().talkPermissionDenied)
+
+        v.onTalkPermissionResult(granted = false)
+        assertTrue(v.snap().talkPermissionDenied)
+        recorder.assertMarkerAppeared("BLOCK_TALK_PERM")
+
+        v.dismissTalkPermissionError()
+        assertFalse(v.snap().talkPermissionDenied)
+
+        v.onTalkPermissionResult(granted = false)
+        assertTrue(v.snap().talkPermissionDenied)
+        v.onTalkPermissionResult(granted = true)
+        assertFalse(v.snap().talkPermissionDenied)
+        scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(LIVE_DEVICE_ID) + LIVE_SECRETS)
+    }
+    // END_BLOCK_TALKBACK_TESTS
 }
