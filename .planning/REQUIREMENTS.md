@@ -16,8 +16,8 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### Talk-back (двусторонний звук)
 
-- [ ] **TB-01**: User can push-to-talk to the camera speaker from live view; downlink audio mutes while the talk button is held (half-duplex, echo-safe)
-- [ ] **TB-02**: App requests RECORD_AUDIO at first talk-back use and shows a clear denied-permission state with a retry path
+- [x] **TB-01**: User can push-to-talk to the camera speaker from live view; downlink audio mutes while the talk button is held (half-duplex, echo-safe)
+- [x] **TB-02**: App requests RECORD_AUDIO at first talk-back use and shows a clear denied-permission state with a retry path
 
 ### Recording (запись live)
 

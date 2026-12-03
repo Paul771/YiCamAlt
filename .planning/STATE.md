@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-current_phase: 12
-current_phase_name: Talk-back (двусторонний звук)
+current_phase: 13
+current_phase_name: RTSP-источники (вариант A)
 status: ready
-stopped_at: Completed 11-03-PLAN.md (Phase 11 Complete)
-last_updated: "2026-12-03T19:01:00Z"
+stopped_at: Completed 12-03-PLAN.md (Phase 12 Complete)
+last_updated: "2026-12-03T20:47:00Z"
 last_activity: 2026-12-03
-last_activity_desc: Phase 11 plan 11-03 (UI, GRACE sync, Mi 9 UAT) completed
-state_head: a97c4ba
+last_activity_desc: Phase 12 plan 12-03 (UI, GRACE sync, Mi 9 UAT) completed
+state_head: 747fd45
 progress:
   total_phases: 7
-  completed_phases: 4
-  total_plans: 15
-  completed_plans: 15
+  completed_phases: 5
+  total_plans: 18
+  completed_plans: 18
 ---
 
 # Project State
@@ -24,14 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Phase 12 — Talk-back (двусторонний звук)
+**Current focus:** Phase 13 — RTSP-источники (вариант A)
 
 ## Current Position
 
-Phase: 12 (Talk-back (двусторонний звук)) — READY TO PLAN
+Phase: 13 (RTSP-источники (вариант A)) — READY TO PLAN
 Plan: 0 of TBD
-Status: Phase 11 complete (89 suites / 1192 tests + Mi 9 UAT PASS); ready for Phase 12
-Last activity: 2026-12-03 — plan 11-03 completed
+Status: Phase 12 complete (92 suites / 1210 tests + Mi 9 UAT PASS); ready for Phase 13
+Last activity: 2026-12-03 — plan 12-03 completed
 
 Progress: [████░░░░░░] 43%
 

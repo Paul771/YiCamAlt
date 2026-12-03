@@ -129,17 +129,17 @@ Plans:
   1. Пользователь держит кнопку push-to-talk на live-экране — голос слышен из динамика камеры; нижний (downlink) звук приглушён, пока кнопка зажата, и возвращается при отпускании
   2. Отпускание кнопки чисто завершает speak-сессию; повторные циклы «нажал-держал-отпустил» продолжают работать без вендорских киков и зависших сессий
   3. Первое использование talk-back запрашивает RECORD_AUDIO; при отказе видно понятное состояние с путём повторного запроса; после выдачи разрешения talk-back работает без перезапуска приложения
-**Plans**: 3/3 plans executed (completed 2026-12-02)
+**Plans**: 3/3 plans executed (completed 2026-12-03)
 
 Plans:
 **Wave 1**
-- [x] 10-01-PLAN.md — Vertical tracer slice + engine: DeviceCapsProbe (MediaCodecList maxInstances + fallback 2) & GridCoordinator (0..4 LiveSessionSupervisors, SD forcing, single-active-audio mutex, handoff drain) + JVM tests (GRID-01, GRID-02)
+- [x] 12-01-PLAN.md — Protocol, native & transport layer: `TalkbackCodec`, `TalkbackCodecTest`, `AVAPIs`/`TutkNative`/`AndroidTutkNative`, `CameraLink`/`TnpCameraLink`/`TutkCameraLink` (`tutk-<n>-txa` in `IO_THREADS`), `TalkbackLinkPort`/`SupervisorTalkbackPort`, and `LiveSessionSupervisor` (TB-01)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [x] 10-02-PLAN.md — GridViewModel + GridScreen (2×2 TextureView tiles, muted default, single-audio toggle, degradation banner) + AppShellScreen wiring + DEBT-02 Robolectric GridViewModelTest (GRID-01, GRID-02, DEBT-02)
+- [x] 12-02-PLAN.md — Media & supervisor integration: `TalkbackAudioEngine` (`media-talkback`) + `TalkbackAudioEngineTest`, `AacDecoder.setMuted` + `LiveAudioOutput.setMuted` + `AacDecoderMuteTest`, and `LiveSessionSupervisorTest` + `RedactionScanner` sweep (TB-01)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [x] 10-03-PLAN.md — GRACE docs sync (development-plan, knowledge-graph, verification-plan, PROJECT_STATUS) + full :app:testDebugUnitTest :app:assembleDebug + Mi 9 concurrent-session/VPU spike & UAT (10-DEVICE-VERIFICATION.md)
+- [x] 12-03-PLAN.md — UI, GRACE docs sync & Mi 9 UAT: `AndroidManifest` `RECORD_AUDIO`, `LiveViewModel` PTT + `LiveViewModelTest`, `LiveViewScreen` PTT + denied recovery, GRACE docs sync, `:app:testDebugUnitTest :app:assembleDebug`, and `12-DEVICE-VERIFICATION.md` (TB-01, TB-02)
 **UI hint**: yes
 
 ### Phase 13: RTSP-источники (вариант A)
@@ -197,7 +197,7 @@ Plans:
 | 9. Локальные уведомления о событиях | v1.1 | 0/TBD | Not started | - |
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 12. Talk-back (двусторонний звук) | v1.1 | 0/TBD | Not started | - |
+| 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 13. RTSP-источники (вариант A) | v1.1 | 0/TBD | Not started | - |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
