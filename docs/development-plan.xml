@@ -10,7 +10,7 @@
          Basis: .planning/research/PITFALLS.md Pitfall 9 + VideoDecoder / AacDecoder / FramePipeline contracts. -->
     <ThreadingAddendum SRC="PITFALLS.md#pitfall-9" STATUS="binding" BINDING_FOR="Phases 9-14">
       <rule-1>Каждый новый MODULE_CONTRACT называет свои потоки явно: кто владеет каким состоянием, что помечено @Volatile, что никогда не выполняется на reader-потоке P2P и на потоке медиа-пайплайна (VideoDecoder / AacDecoder contract style).</rule-1>
-      <rule-2>Codec / MediaCodec / MediaMuxer / MediaStore-состояние живёт только на собственном HandlerThread своего модуля: media-decoder (M-MEDIA-RENDER), media-audio (M-MEDIA-AUDIO), media-recorder (M-MEDIA-RECORD); новые модули называют свои нити в этом же именном семействе (media-*).</rule-2>
+      <rule-2>Codec / MediaCodec / MediaMuxer / MediaStore-состояние живёт только на собственном HandlerThread своего модуля: media-decoder (M-MEDIA-RENDER), media-audio (M-MEDIA-AUDIO), media-recorder (M-MEDIA-RECORD), media-talkback (M-MEDIA-TALKBACK); новые модули называют свои нити в этом же именном семействе (media-*).</rule-2>
       <rule-3>Координаторы (запись, talk-back, grid, уведомления) общаются через bounded drop-oldest очереди и StateFlow / SharedFlow; emitter никогда не блокируется (Pitfall 1); drop счётчик — метрика, не reset.</rule-3>
       <rule-4>Разборка потоков упорядочена и идемпотентна: остановка выдачи -> закрытие аудио/трека -> release sink -> release link (runCatching вокруг платформенных stop/release; «stop-краш на частичном файле — ожидаем» для MediaMuxer); никогда не release() из coroutine-отмены параллельно с работающим writer-потоком.</rule-4>
       <rule-5>Новые @Synchronized-поверхности на горячем пути пайплайна допустимы только с обоснованием двух-reader-потоков (ch2 I / ch3 P): текущие synchronized-поверхности FramePipeline.onVideoUnit / reset / expectGeneration — граница, новую синхронизацию добавляет consumer, а не pipeline.</rule-5>
@@ -706,8 +706,9 @@
         <export-PtzJoystickOverlay PURPOSE="GSD Phase 11, plan 11-03: circular tap-hold-move PTZ joystick overlay rendered in BLOCK_OVERLAYS above BLOCK_GESTURES when ui.ptzSupported &amp;&amp; ui.isLive &amp;&amp; !archive.inArchive; guaranteed onRelease() on up/cancel/dispose (T-11-08)" STATUS="implemented" />
         <export-CameraSettingsSheet PURPOSE="GSD Phase 11, plan 11-03: ModalBottomSheet for IR night-vision mode (AUTO/ON/OFF, CTRL-04) and Status LED toggle (CTRL-05), opened from bottom-center Settings IconButton" STATUS="implemented" />
         <fn-cameraControl PURPOSE="GSD Phase 11, plan 11-02: LiveViewModel.onPtzDrag (120 ms throttle + direction bucket), onPtzRelease (out-of-throttle PTZ_STOP), setIrMode, setStatusLed, and passive 817/4898/4877 reply sync" STATUS="implemented" />
+        <fn-talkback PURPOSE="GSD Phase 12, plan 12-03 (TB-01, TB-02): LiveViewModel.startTalk / stopTalk (half-duplex downlink mute without AudioTrack teardown, TalkbackLinkPort + TalkbackAudioEngine), onTalkPermissionResult / dismissTalkPermissionError, guaranteed stopTalk on onStop / closeScreen / onCleared; LiveViewScreen PTT mic pill (awaitEachGesture + DisposableEffect.onDispose) + RECORD_AUDIO RequestPermission + denied Retry/App Settings banner" STATUS="implemented" />
       </interface>
-      <depends>M-UI-SHELL, M-LIVE-SESSION, M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-SNAPSHOT, M-STREAM-CORE, M-P2P-CREDS, M-SD-ARCHIVE, M-CAMERA-CMD</depends>
+      <depends>M-UI-SHELL, M-LIVE-SESSION, M-MEDIA-RENDER, M-MEDIA-AUDIO, M-MEDIA-TALKBACK, M-MEDIA-SNAPSHOT, M-STREAM-CORE, M-P2P-CREDS, M-SD-ARCHIVE, M-CAMERA-CMD</depends>
       <target>
         <source>app/src/main/java/com/yicamalt/ui/live/LiveViewScreen.kt</source>
         <source>app/src/main/java/com/yicamalt/ui/live/LiveViewModel.kt</source>
@@ -727,7 +728,7 @@
       </target>
       <observability>
         <log-prefix>[LiveView]</log-prefix>
-        <critical-block>BLOCK_OPEN_LIVE, BLOCK_BADGE, BLOCK_TOGGLE_AUDIO, BLOCK_QUALITY_SWITCH, BLOCK_SNAPSHOT, BLOCK_LIFECYCLE, BLOCK_REFRESH, BLOCK_ARCHIVE_ACTION, BLOCK_PTZ_MOVE, BLOCK_PTZ_STOP, BLOCK_SET_IR_MODE, BLOCK_SET_STATUS_LED, BLOCK_DEVINFO_SYNC (view model); BLOCK_RENDER_VIDEO_SURFACE, BLOCK_FULLSCREEN, BLOCK_GESTURES, BLOCK_OVERLAYS, BLOCK_BIND_LIVE, BLOCK_SNAPSHOT_CAPTURE, BLOCK_LIFECYCLE, BLOCK_PTZ_JOYSTICK_GESTURE, BLOCK_PTZ_JOYSTICK_DISPOSE, BLOCK_CAMERA_SETTINGS_SHEET (screen); BLOCK_ARCHIVE_LOAD, BLOCK_ARCHIVE_HIDE, BLOCK_ARCHIVE_TUTK_HIDE (coordinator); BLOCK_ARCHIVE_PANEL, BLOCK_TIMELINE_GESTURE (archive UI)</critical-block>
+        <critical-block>BLOCK_OPEN_LIVE, BLOCK_BADGE, BLOCK_TOGGLE_AUDIO, BLOCK_QUALITY_SWITCH, BLOCK_SNAPSHOT, BLOCK_LIFECYCLE, BLOCK_REFRESH, BLOCK_ARCHIVE_ACTION, BLOCK_PTZ_MOVE, BLOCK_PTZ_STOP, BLOCK_SET_IR_MODE, BLOCK_SET_STATUS_LED, BLOCK_DEVINFO_SYNC, BLOCK_TALK_START, BLOCK_TALK_STOP, BLOCK_TALK_PERM (view model); BLOCK_RENDER_VIDEO_SURFACE, BLOCK_FULLSCREEN, BLOCK_GESTURES, BLOCK_OVERLAYS, BLOCK_BIND_LIVE, BLOCK_SNAPSHOT_CAPTURE, BLOCK_TALK_PERMISSION, BLOCK_LIFECYCLE, BLOCK_PTZ_JOYSTICK_GESTURE, BLOCK_PTZ_JOYSTICK_DISPOSE, BLOCK_CAMERA_SETTINGS_SHEET (screen); BLOCK_ARCHIVE_LOAD, BLOCK_ARCHIVE_HIDE, BLOCK_ARCHIVE_TUTK_HIDE (coordinator); BLOCK_ARCHIVE_PANEL, BLOCK_TIMELINE_GESTURE (archive UI)</critical-block>
       </observability>
       <verification-ref>V-M-UI-LIVEVIEW</verification-ref>
       <notes>
@@ -738,6 +739,7 @@
         <note-5>2026-10-31 (GSD Phase 4, plans 04-11 / 04-12, device defects 1-3 and W-1): ArchiveUi.rulerMs (live wall time floored to 1 s in Live for today, archive position otherwise; null in Live with a past day; «Живой» selects today, midnight roll-over), ArchivePanel.IDLE (display-only; spinner only while a fetch is in flight on a healthy link), index refresh (index only, BLOCK_ARCHIVE_REFRESH) on every liveEpoch, every 60 s (today, healthy, foreground) and before a seek from Live / past the last known end (pending seek &lt;= 3 s, then the old list); Paused(SILENT) hint «Нет записи в это время». ArchiveCoordinatorTest 57, LiveViewModelTest 33. Device: H-SD11, H-SD12, H-SD13 pending.</note-5>
         <note-6>2026-11-04 (GSD Phase 5, plan 05-05): entry point from an event: LiveViewScreen(initialArchiveMs) / LiveViewModel.openAt / ArchiveCoordinator.openAt (ArchiveCoordinatorTest 67 with the openAt cases, LiveViewModelTest 35). The Toast collector starts before open / openAt so the hidden-archive Toast is not lost. CalendarGrid.month(selected) is nullable for the events picker. Device checks H-EV6 / H-EV7 pending.</note-6>
         <note-7>2026-12-02 (GSD Phase 11, plans 11-02 / 11-03): PTZ joystick overlay (PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES, gated on ui.ptzSupported &amp;&amp; ui.isLive &amp;&amp; !archive.inArchive, guaranteed onRelease on pointer up/cancel/dispose) and CameraSettingsSheet (ModalBottomSheet for IR AUTO/ON/OFF + Status LED Switch). LiveViewModel throttles PTZ drags (120 ms) and observes 817/4898/4877 replies (LiveViewModelTest 50).</note-7>
+        <note-8>2026-12-03 (GSD Phase 12, plan 12-03): Push-to-Talk mic pill in LiveViewScreen BLOCK_OVERLAYS (awaitEachGesture + DisposableEffect.onDispose, RECORD_AUDIO RequestPermission + denied Retry/Settings banner) wired to LiveViewModel.startTalk/stopTalk (half-duplex downlink mute via DefaultMediaSession + LiveAudioOutput.setMuted without AudioTrack teardown, lifecycle cleanup on onStop/closeScreen/onCleared). LiveViewModelTest 54.</note-8>
       </notes>
     </M-UI-LIVEVIEW>
 
@@ -1135,6 +1137,7 @@
         <fn-setAudioSink PURPOSE="TnpCameraLink override (plan 03-02): ch1 units with ioType 2 and body &gt; 24 -> AudioUnit(encrypted = header version &gt;= 2) to the AudioUnitSink, never the video sink; no sink = discarded; a throwing sink is logged once (BLOCK_AUDIO_UNIT)" STATUS="implemented" />
         <fn-requestResolution PURPOSE="TnpCameraLink override (plan 03-02): enqueue 4881 [res, useCount 3, 4, ...] on the single writer; null before Connected/Streaming, before the start burst is queued, or once closing (BLOCK_SET_RESOLUTION)" STATUS="implemented" />
         <fn-capabilities PURPOSE="TnpCameraLink override (plan 03-02): 4882 TNPHead abilityRet 1 -> LinkCapabilities(resolutionSwitch=false); abilityRet logged on BLOCK_AUTH_REPLY" STATUS="implemented" />
+        <fn-talkback PURPOSE="TnpCameraLink override (plan 12-01): startTalk() sends BE 848 SPEAKERSTART (4 B); sendTalkAudio(adtsFrame, tsMs) writes ch=1 8 B TNPHead (ioType=2) + 24 B TNPFrameHead (0x8a AAC) + ADTS payload on single writer (BLOCK_TALKBACK_TX); stopTalk() sends BE 849 SPEAKERSTOP (8 B)" STATUS="implemented" />
       </interface>
       <depends>M-P2P-NATIVE, M-STREAM-CORE, M-P2P-CREDS</depends>
       <target>
@@ -1146,7 +1149,7 @@
       </target>
       <observability>
         <log-prefix>[P2P]</log-prefix>
-        <critical-block>BLOCK_CONNECT, BLOCK_CHECK_SESSION, BLOCK_START_BURST, BLOCK_AUTH_REPLY, BLOCK_READ_LOOP, BLOCK_FIRST_VIDEO, BLOCK_TX_LOOP, BLOCK_WATCH, BLOCK_CLOSE, BLOCK_OPEN_LINK, BLOCK_HEADER_VERSION, BLOCK_THREAD_GUARD, BLOCK_AUDIO_UNIT, BLOCK_SET_RESOLUTION, BLOCK_SEND_IOCTRL, BLOCK_IOCTRL_REPLY</critical-block>
+        <critical-block>BLOCK_CONNECT, BLOCK_CHECK_SESSION, BLOCK_START_BURST, BLOCK_AUTH_REPLY, BLOCK_READ_LOOP, BLOCK_FIRST_VIDEO, BLOCK_TX_LOOP, BLOCK_WATCH, BLOCK_CLOSE, BLOCK_OPEN_LINK, BLOCK_HEADER_VERSION, BLOCK_THREAD_GUARD, BLOCK_AUDIO_UNIT, BLOCK_SET_RESOLUTION, BLOCK_SEND_IOCTRL, BLOCK_IOCTRL_REPLY, BLOCK_TALKBACK_START, BLOCK_TALKBACK_TX, BLOCK_TALKBACK_STOP</critical-block>
       </observability>
       <verification-ref>V-M-TNP-LINK</verification-ref>
       <notes>
@@ -1204,6 +1207,7 @@
         <type-StreamMode PURPOSE="LIVE | ARCHIVE | PAUSED; CameraLink.setStreamMode (default no-op) and the supervisor stall window" STATUS="implemented" />
         <type-FrameObservation PURPOSE="Last gated video unit of a media session: useCount, timestampSec, recorded, keyFrames (archive cursor)" STATUS="implemented" />
         <fn-expectGeneration PURPOSE="FrameAssembler / FramePipeline.expectGeneration(useCount?): only units whose useCount low byte equals the generation pass; null clears the gate (plan 04-05, BLOCK_GENERATION_GATE)" STATUS="implemented" />
+        <export-TalkbackCodec PURPOSE="GSD Phase 12, plan 12-01: pure-Kotlin talk-back wire codec — 848 SPEAKERSTART (4 B BE/LE), 849 SPEAKERSTOP (8 B TNP / 4 B TUTK), 7-byte ADTS header wrapAdts(rawAac) for 16 kHz mono AAC-LC, TNP ch=1 8 B TNPHead + 24 B TNPFrameHead (0x8a) packet, TUTK 16 B FRAMEINFO_t header" STATUS="implemented" />
       </interface>
       <depends>M-P2P-CREDS</depends>
       <target>
@@ -1213,6 +1217,7 @@
         <source>app/src/main/java/com/yicamalt/stream/TnpCodec.kt</source>
         <source>app/src/main/java/com/yicamalt/stream/IoCtrlMessages.kt</source>
         <source>app/src/main/java/com/yicamalt/stream/FrameHeadCodec.kt</source>
+        <source NOTE="GSD Phase 12, plan 12-01">app/src/main/java/com/yicamalt/stream/TalkbackCodec.kt</source>
         <source>app/src/main/java/com/yicamalt/stream/IFrameDecryptor.kt</source>
         <source>app/src/main/java/com/yicamalt/stream/NalUtils.kt</source>
         <source>app/src/main/java/com/yicamalt/stream/FrameAssembler.kt</source>
@@ -1367,6 +1372,8 @@
         <export-SupervisorArchivePort PURPOSE="ArchiveLinkPort over the supervisor (plan 04-06): delegation to the current live link and MediaSession; framesIn() from the current MediaSession; linkHealthy() = live link and network available and state Live; without a live link send false / useCount null" STATUS="implemented" />
         <export-CommandLinkPort PURPOSE="Narrow command port over the active P2P link (plan 11-02): sendIoCtrl(type, payload), ioCtrlReplies, isLive(), bigEndian" STATUS="implemented" />
         <export-SupervisorCommandPort PURPOSE="CommandLinkPort implementation over LiveSessionSupervisor (plan 11-02), returned by LiveSessionSupervisor.commandPort(transport)" STATUS="implemented" />
+        <export-TalkbackLinkPort PURPOSE="Narrow half-duplex talk-back port over the active P2P link (plan 12-01): isLive(), startTalk(), sendAudio(adtsFrame, timestampMs), stopTalk()" STATUS="implemented" />
+        <export-SupervisorTalkbackPort PURPOSE="TalkbackLinkPort implementation over LiveSessionSupervisor (plan 12-01), returned by LiveSessionSupervisor.talkbackPort(transport); auto-invokes stopTalk() on link disconnect and supervisor stop()" STATUS="implemented" />
       </interface>
       <depends>M-STREAM-CORE, M-TNP-LINK, M-TUTK-LINK, M-P2P-CREDS</depends>
       <target>
@@ -1381,6 +1388,8 @@
         <source NOTE="GSD Phase 4, plan 04-06">app/src/main/java/com/yicamalt/live/SupervisorArchivePort.kt</source>
         <source NOTE="GSD Phase 11, plan 11-02">app/src/main/java/com/yicamalt/live/CommandLinkPort.kt</source>
         <source NOTE="GSD Phase 11, plan 11-02">app/src/main/java/com/yicamalt/live/SupervisorCommandPort.kt</source>
+        <source NOTE="GSD Phase 12, plan 12-01">app/src/main/java/com/yicamalt/live/TalkbackLinkPort.kt</source>
+        <source NOTE="GSD Phase 12, plan 12-01">app/src/main/java/com/yicamalt/live/SupervisorTalkbackPort.kt</source>
         <tests>app/src/test/java/com/yicamalt/live/LiveSessionSupervisorTest.kt</tests>
         <tests>app/src/test/java/com/yicamalt/live/QualityControllerTest.kt</tests>
         <tests>app/src/test/java/com/yicamalt/live/ResumePolicyTest.kt</tests>
@@ -1400,6 +1409,7 @@
         <note-4>2026-10-31 (GSD Phase 4, plan 04-10, gap closure W-2): a link closed by the stall watchdog in ARCHIVE mode never resets the attempt counter (counts as unhealthy even after 30 s) when frames stopped growing less than healthyResetMs after Streaming; a long archive playback that then stalls and every LIVE stall keep the Phase 3 reset rule; BLOCK_STALL logs keepsAttempt=; archiveStallCount() (monotonic, ARCHIVE stalls only) exposed through SupervisorArchivePort. LiveSessionSupervisorTest 51. Device: H-SD10, H-SD14 pending.</note-4>
         <note-5>2026-11-14 (GSD Phase 7, plan 07-03): MediaSession / SupervisorArchivePort / PlaybackController resetPipeline hook on seek and goLive to clear stale frames and re-arm keyframe gate; QualityController verifies default SD quality on Relay link modes (LIVE-07). DefaultMediaSessionTest, PlaybackControllerTest, QualityControllerTest.</note-5>
         <note-6>2026-12-02 (GSD Phase 11, plan 11-02): LiveSessionSupervisor.commandPort(transport) returns SupervisorCommandPort implementing CommandLinkPort (sendIoCtrl, ioCtrlReplies, isLive, bigEndian) for M-CAMERA-CMD and M-UI-LIVEVIEW.</note-6>
+        <note-7>2026-12-03 (GSD Phase 12, plan 12-01): LiveSessionSupervisor.talkbackPort(transport) returns SupervisorTalkbackPort implementing TalkbackLinkPort; link disconnect and supervisor.stop() automatically invoke stopTalk() so SPEAKERSTOP (849) is never skipped.</note-7>
       </notes>
     </M-LIVE-SESSION>
 
@@ -1481,7 +1491,7 @@
         </outputs>
       </contract>
       <interface>
-        <export-AacDecoder PURPOSE="AacFrameSink: MediaCodec audio/mp4a-latm (async on the media-audio HandlerThread) -> AudioTrack built from the output format (WRITE_NON_BLOCKING, ~250 ms buffer); codec re-created on an AacConfig change; unmute = create, mute = release() (idempotent, waits at most 1 s); status StateFlow&lt;AudioOutStatus&gt;" STATUS="implemented" />
+        <export-AacDecoder PURPOSE="AacFrameSink: MediaCodec audio/mp4a-latm (async on the media-audio HandlerThread) -> AudioTrack built from the output format (WRITE_NON_BLOCKING, ~250 ms buffer); codec re-created on an AacConfig change; setMuted(Boolean) mutes/unmutes AudioTrack without teardown for half-duplex PTT; unmute = create, mute = release() (idempotent, waits at most 1 s); status StateFlow&lt;AudioOutStatus&gt;" STATUS="implemented" />
         <type-AudioOutStatus PURPOSE="Idle | Playing(sampleRate, channels, codecName) | Failed(reason: no-decoder | codec | channels | exception class); failure is terminal" STATUS="implemented" />
         <export-AudioFrameQueue PURPOSE="Bounded drop-oldest audio frame queue (DEFAULT_CAPACITY 6) between the link thread and the decoder; dropped counter survives clear()" STATUS="implemented" />
       </interface>
@@ -1555,6 +1565,7 @@
         <fn-setAudioSink PURPOSE="TutkCameraLink override (plan 03-04), set before start: 768 on tutk-&lt;n&gt;-tx after 8190/511, cleanAudioBuf then avRecvAudioData reader tutk-&lt;n&gt;-rxa (LE FrameInfo, encrypted false); audio errors end only that loop (BLOCK_AUDIO_LOOP)" STATUS="implemented" />
         <fn-requestResolution PURPOSE="TutkCameraLink override (plan 03-04): LE 4881 [res, useCount 2, 3, ...] on tutk-&lt;n&gt;-tx; null before the start command and after close (BLOCK_SET_RESOLUTION, BLOCK_TX_LOOP)" STATUS="implemented" />
         <fn-recvIoCtrl PURPOSE="TutkNative.cleanAudioBuf / recvAudio / recvIoCtrl + IoCtrlResult over the vendor avClientCleanAudioBuf / avRecvAudioData / avRecvIOCtrl (plan 03-03, exports checked on arm64-v8a and armeabi-v7a); 4882 replies read by tutk-&lt;n&gt;-rxc (BLOCK_IOCTRL_LOOP)" STATUS="implemented" />
+        <fn-talkback PURPOSE="TutkCameraLink override (plan 12-01): startTalk() sends LE 848 SPEAKERSTART and lazily opens AVAPIs.avServStart2(sid, 0, ch=4) on tutk-&lt;n&gt;-txa; sendTalkAudio() drops oldest when queue &gt; 8 and calls avSendAudioData with 16 B FRAMEINFO_t (BLOCK_TALKBACK_TX); stopTalk() sends LE 849 SPEAKERSTOP and stops servChId" STATUS="implemented" />
       </interface>
       <depends>M-P2P-NATIVE, M-STREAM-CORE, M-P2P-CREDS</depends>
       <target>
@@ -1579,7 +1590,7 @@
       </target>
       <observability>
         <log-prefix>[P2P]</log-prefix>
-        <critical-block>BLOCK_INIT_TUTK, BLOCK_CLASSIFY_TUTK_CODE, BLOCK_OPEN_TUTK_LINK, BLOCK_CONNECT, BLOCK_CHECK_SESSION, BLOCK_CLIENT_START, BLOCK_READ_LOOP, BLOCK_WATCH, BLOCK_CLOSE, BLOCK_STOP_SESSION, BLOCK_DISPATCH_LINK, BLOCK_THREAD_GUARD, BLOCK_TX_LOOP, BLOCK_IOCTRL_LOOP, BLOCK_AUDIO_LOOP, BLOCK_SET_RESOLUTION, BLOCK_SEND_IOCTRL, BLOCK_IOCTRL_REPLY, BLOCK_STREAM_MODE</critical-block>
+        <critical-block>BLOCK_INIT_TUTK, BLOCK_CLASSIFY_TUTK_CODE, BLOCK_OPEN_TUTK_LINK, BLOCK_CONNECT, BLOCK_CHECK_SESSION, BLOCK_CLIENT_START, BLOCK_READ_LOOP, BLOCK_WATCH, BLOCK_CLOSE, BLOCK_STOP_SESSION, BLOCK_DISPATCH_LINK, BLOCK_THREAD_GUARD, BLOCK_TX_LOOP, BLOCK_IOCTRL_LOOP, BLOCK_AUDIO_LOOP, BLOCK_SET_RESOLUTION, BLOCK_SEND_IOCTRL, BLOCK_IOCTRL_REPLY, BLOCK_STREAM_MODE, BLOCK_TALKBACK_START, BLOCK_TALKBACK_TX, BLOCK_TALKBACK_STOP</critical-block>
       </observability>
       <verification-ref>V-M-TUTK-LINK</verification-ref>
       <notes>
@@ -1767,6 +1778,41 @@
         <note-1>2026-12-02 (GSD Phase 10, plan 10-02): implemented and JVM-verified via RobolectricTestRunner (DEBT-02: GridViewModelTest 6 cases). AppShellScreen uses plain remember showGrid state (never rememberSaveable) and clears it on tab switch, openEventsTrigger, and logout.</note-1>
       </notes>
     </M-UI-GRID>
+
+    <M-MEDIA-TALKBACK NAME="TalkbackAudioEngine" TYPE="UI_SUPPORT" LAYER="2" ORDER="26" STATUS="implemented">
+      <contract>
+        <purpose>Capture 16 kHz mono PCM_16BIT microphone audio via AudioRecord and encode AAC-LC 32 kbps ADTS frames on a dedicated HandlerThread("media-talkback") for half-duplex talk-back (GSD Phase 12, TB-01).</purpose>
+        <inputs>
+          <param name="mic" type="AudioRecord 16 kHz mono PCM_16BIT via TalkbackCaptureSession" />
+        </inputs>
+        <outputs>
+          <param name="adtsFrames" type="onAdtsFrame(adtsFrame: ByteArray, timestampMs: Int) wrapped via TalkbackCodec.wrapAdts" />
+        </outputs>
+        <errors>
+          <error code="TalkbackEngineState.Failed" NOTE="AudioRecord/MediaCodec init or read error; releases resources deterministically via runCatching" />
+        </errors>
+      </contract>
+      <interface>
+        <export-TalkbackAudioEngine PURPOSE="start(), stop(), release(), state StateFlow&lt;TalkbackEngineState&gt; running exclusively on HandlerThread(&quot;media-talkback&quot;) per ThreadingAddendum rule-2" STATUS="implemented" />
+        <type-TalkbackEngineState PURPOSE="Idle | Active | Failed(reason)" STATUS="implemented" />
+        <export-TalkbackPoster PURPOSE="Serial worker seam (HandlerTalkbackPoster in production)" STATUS="implemented" />
+        <export-TalkbackCaptureSession PURPOSE="PCM capture seam (AndroidTalkbackCaptureSession in production)" STATUS="implemented" />
+        <export-TalkbackEncoderSession PURPOSE="AAC-LC encoder seam (AndroidTalkbackEncoderSession in production)" STATUS="implemented" />
+      </interface>
+      <depends>M-STREAM-CORE</depends>
+      <target>
+        <source>app/src/main/java/com/yicamalt/media/TalkbackAudioEngine.kt</source>
+        <tests>app/src/test/java/com/yicamalt/media/TalkbackAudioEngineTest.kt</tests>
+      </target>
+      <observability>
+        <log-prefix>[Media]</log-prefix>
+        <critical-block>BLOCK_TALKBACK_START, BLOCK_TALKBACK_STOP, BLOCK_TALKBACK_FAIL</critical-block>
+      </observability>
+      <verification-ref>V-M-MEDIA-TALKBACK</verification-ref>
+      <notes>
+        <note-1>2026-12-03 (GSD Phase 12, plan 12-02): implemented on dedicated media-talkback HandlerThread (ThreadingAddendum rules 1-4); skips BUFFER_FLAG_CODEC_CONFIG, wraps raw AAC in 7-byte ADTS via TalkbackCodec.wrapAdts, and always releases AudioRecord + MediaCodec on stop/release/error. TalkbackAudioEngineTest 4.</note-1>
+      </notes>
+    </M-MEDIA-TALKBACK>
 
   </Modules>
 

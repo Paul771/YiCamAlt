@@ -91,6 +91,10 @@ class TutkShimContractTest {
         "avClientCleanAudioBuf" to (int to listOf(int)),
         "avRecvAudioData" to (int to listOf(int, bytes, int, bytes, int, ints)),
         "avRecvIOCtrl" to (int to listOf(int, ints, bytes, int, int)),
+        "avServStart2" to (int to listOf(int, str, str, int, int, int)),
+        "avServStop" to (void to listOf(int)),
+        "avServExit" to (void to listOf(int, int)),
+        "avSendAudioData" to (int to listOf(int, bytes, int, bytes, int)),
     )
 
     private fun jniType(c: Class<*>): String = when {

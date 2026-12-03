@@ -1232,6 +1232,7 @@
         <scenario-17 kind="device" status="pending" evidence-type="trace">H-SD1, H-SD2, H-SD6, H-SD7, H-SD8: day dialog, timeline gestures, empty / error states, background return, fullscreen in the archive (04-HUMAN-UAT.md) [04-09, 2026-10-31: H-SD6 no-card state passed on the TNP camera (day dialog opened, only today tappable); H-SD1 / H-SD2 / H-SD7 / H-SD8 not exercised, no SD card] [04-09, 2026-10-31: not exercised, no SD card in any reachable camera]</scenario-17>
         <scenario-18 kind="success" evidence-type="unit" status="passed">GSD Phase 5 (plan 05-05): ArchiveCoordinator.openAt one-shot jump (QUEUED / FIRED / HIDDEN / IGNORED) and LiveViewModel.openAt forwarding with the hidden-archive Toast (ArchiveCoordinatorTest 67, LiveViewModelTest 35); device H-EV6 / H-EV7</scenario-18>
         <scenario-19 kind="success" evidence-type="unit" status="passed">GSD Phase 11 (plan 11-02): LiveViewModelTest (50): ptzSupported gating, 120 ms PTZ drag throttling &amp; out-of-throttle PTZ_STOP on release/onStop, IR AUTO/ON/OFF &amp; Status LED dispatch, passive 817/4898/4877 sync, RedactionScanner clean</scenario-19>
+        <scenario-20 kind="success" evidence-type="unit" status="passed">GSD Phase 12 (plan 12-03): LiveViewModelTest (54): startTalk/stopTalk half-duplex downlink mute without AudioTrack release, muted-before-talk preservation, onStop/closeScreen/onCleared cleanup, RECORD_AUDIO permission-denied state, RedactionScanner clean</scenario-20>
       </scenarios>
       <required-log-markers>
         <marker-1>[LiveView][render][BLOCK_RENDER_VIDEO_SURFACE]</marker-1>
@@ -1257,6 +1258,9 @@
         <marker-21>[LiveView][ctrl][BLOCK_SET_STATUS_LED]</marker-21>
         <marker-22>[LiveView][ctrl][BLOCK_DEVINFO_SYNC]</marker-22>
         <marker-23>[LiveView][ctrl][BLOCK_CAMERA_SETTINGS_SHEET]</marker-23>
+        <marker-24>[LiveView][talk][BLOCK_TALK_START]</marker-24>
+        <marker-25>[LiveView][talk][BLOCK_TALK_STOP]</marker-25>
+        <marker-26>[LiveView][talk][BLOCK_TALK_PERM]</marker-26>
       </required-log-markers>
       <required-trace-assertions>
         <assertion-1>Every captured log line and every LiveViewUi.toString() is RedactionScanner-clean (LIVE_SECRETS: device id, DID, passwords, InitString, license)</assertion-1>
@@ -1306,6 +1310,7 @@
         <scenario-13 kind="device" status="pending" evidence-type="trace">H-SD10: reconnect during archive playback resumes at the same moment through liveEpoch, retry schedule as live [04-09, 2026-10-31: not exercised, no SD card in any reachable camera]</scenario-13>
         <scenario-14 kind="success" evidence-type="unit">GSD Phase 4 plan 04-10 (W-2c, virtual time): `ARCHIVE stall-closed links do not reset the attempt counter`, `LIVE stall after a healthy stream still resets the attempt counter`, `ARCHIVE stall after a long archive playback still resets the attempt counter`, `archiveStallCount counts only ARCHIVE stalls` (LiveSessionSupervisorTest 51)</scenario-14>
         <scenario-15 kind="success" evidence-type="unit">GSD Phase 11 plan 11-02: CommandLinkPort / SupervisorCommandPort wired into LiveSessionSupervisor.commandPort(transport) for PTZ/IR/LED IOCTRL dispatch and 817/4898/4877 reply forwarding</scenario-15>
+        <scenario-16 kind="success" evidence-type="unit">GSD Phase 12 plan 12-01: TalkbackLinkPort / SupervisorTalkbackPort wired into LiveSessionSupervisor.talkbackPort(transport); link disconnect and supervisor.stop() automatically invoke stopTalk()</scenario-16>
       </scenarios>
       <required-log-markers>
         <marker-1>[LiveSession][supervisor][BLOCK_OPEN_LINK]</marker-1>
@@ -1418,6 +1423,7 @@
     <V-M-MEDIA-AUDIO MODULE="M-MEDIA-AUDIO" PRIORITY="medium" STATUS="in-progress">
       <test-files>
         <file>app/src/test/java/com/yicamalt/media/AudioFrameQueueTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/media/AacDecoderMuteTest.kt</file>
       </test-files>
       <module-checks>
         <check-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleDebug</check-1>
@@ -1802,6 +1808,35 @@
       <phase-follow-up>Execute Mi 9 Grid UAT in 10-DEVICE-VERIFICATION.md (plan 10-03 Task 2)</phase-follow-up>
       <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="ready" />
     </V-M-UI-GRID>
+
+    <V-M-MEDIA-TALKBACK MODULE="M-MEDIA-TALKBACK" PRIORITY="high" STATUS="in-progress">
+      <test-files>
+        <file>app/src/test/java/com/yicamalt/media/TalkbackAudioEngineTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/stream/TalkbackCodecTest.kt</file>
+      </test-files>
+      <module-checks>
+        <check-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.media.TalkbackAudioEngineTest" --tests "com.yicamalt.stream.TalkbackCodecTest"</check-1>
+        <check-2>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleDebug</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success" evidence-type="unit">TalkbackCodecTest: SPEAKERSTART (848) &amp; SPEAKERSTOP (849) BE/LE encoding, 7-byte ADTS header (16 kHz mono AAC-LC), TNP ch=1 8 B + 24 B header, TUTK 16 B FRAMEINFO_t</scenario-1>
+        <scenario-2 kind="success" evidence-type="unit">TalkbackAudioEngineTest (4): capture + AAC-LC encode on media-talkback HandlerThread, BUFFER_FLAG_CODEC_CONFIG skipped, idempotent stop/release, deterministic AudioRecord + MediaCodec cleanup on errors</scenario-2>
+        <scenario-3 kind="device" status="pending" evidence-type="trace">TB-01 / TB-02 on Xiaomi Mi 9 (12-DEVICE-VERIFICATION.md): half-duplex PTT on TNP &amp; TUTK, downlink mute/restore, 5+ cycles, background safety, RECORD_AUDIO permission UX</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Media][talkback][BLOCK_TALKBACK_START]</marker-1>
+        <marker-2>[Media][talkback][BLOCK_TALKBACK_STOP]</marker-2>
+        <marker-3>[Media][talkback][BLOCK_TALKBACK_FAIL]</marker-3>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Every captured log line is RedactionScanner-clean (zero raw deviceId, uid, did, password, token, or audio bytes)</assertion-1>
+      </required-trace-assertions>
+      <gate-evidence>
+        <evidence-1>2026-12-03 plan 12-02: TalkbackAudioEngineTest (4/4) and AacDecoderMuteTest green; plan 12-01: TalkbackCodecTest green</evidence-1>
+      </gate-evidence>
+      <phase-follow-up>Execute Mi 9 Talk-Back UAT in 12-DEVICE-VERIFICATION.md (plan 12-03 Task 3)</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="ready" />
+    </V-M-MEDIA-TALKBACK>
   </ModuleVerification>
 
   <AutonomyReadiness>

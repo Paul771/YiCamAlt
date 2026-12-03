@@ -1,8 +1,9 @@
 // FILE: LiveViewScreen.kt
-// VERSION: 0.5.0
+// VERSION: 0.6.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Compose live view of one camera (M-UI-LIVEVIEW renderer): TextureView video with badge and controls drawn
-//     over the picture, fullscreen, pinch / pan / double-tap zoom, snapshot, PTZ joystick, IR/LED settings, and lifecycle binding.
+//     over the picture, fullscreen, pinch / pan / double-tap zoom, snapshot, PTZ joystick, IR/LED settings,
+//     Push-to-Talk mic button + RECORD_AUDIO permission UX, and lifecycle binding.
 //   SCOPE: binds LiveViewModel to the composition (open on enter, ON_STOP / ON_START, closeScreen on dispose);
 //     TextureView in one stable composition slot (portrait and fullscreen differ only by modifiers); fullscreen by
 //     button or landscape with hidden system bars, controls auto-hide in fullscreen, back leaves fullscreen first
@@ -33,6 +34,7 @@ import android.content.res.Configuration
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.TextureView
@@ -42,8 +44,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +67,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
@@ -99,6 +105,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -121,7 +128,10 @@ import java.util.Locale
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.5.0 - GSD plan 11-03: wired PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES (gated on
+//   LAST_CHANGE: v0.6.0 - GSD plan 12-03 Task 2 (TB-01, TB-02): added Push-to-Talk mic button in BLOCK_OVERLAYS
+//     with awaitEachGesture + DisposableEffect.onDispose cleanup, RECORD_AUDIO RequestPermission launcher, and
+//     denied-permission banner with Retry / ACTION_APPLICATION_DETAILS_SETTINGS fallback.
+//   PREVIOUS: v0.5.0 - GSD plan 11-03: wired PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES (gated on
 //     ui.ptzSupported && ui.isLive && !archive.inArchive) and Settings IconButton opening CameraSettingsSheet (IR + LED).
 //   PREV_CHANGE: v0.4.0 - GSD plan 08-04: REC in the live overlay (D-06/D-07/D-08). Task 1: a REC IconButton in the
 //     existing controls row (sound / quality / REC / snapshot / fullscreen order), FiberManualRecord when idle and
@@ -395,6 +405,15 @@ fun LiveViewScreen(
     }
     // END_BLOCK_SNAPSHOT_CAPTURE
 
+    // START_BLOCK_TALK_PERMISSION
+    val recordAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        viewModel.onTalkPermissionResult(granted)
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.stopTalk() }
+    }
+    // END_BLOCK_TALK_PERMISSION
+
     val fg = if (fullscreen) Color.White else Color.Black
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -565,6 +584,55 @@ fun LiveViewScreen(
                             .padding(start = 12.dp, bottom = 56.dp),
                     )
                 }
+                if (ui.talkPermissionDenied) {
+                    Surface(
+                        color = OverlayBg,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 44.dp, start = 12.dp, end = 12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "Нужен доступ к микрофону для двусторонней связи",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val hostActivity = context.findActivity()
+                                        val canPrompt = hostActivity != null &&
+                                            ActivityCompat.shouldShowRequestPermissionRationale(
+                                                hostActivity,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            )
+                                        if (canPrompt) {
+                                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else {
+                                            val intent = Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null),
+                                            )
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                    },
+                                ) {
+                                    Text("Повторить")
+                                }
+                                TextButton(onClick = { viewModel.dismissTalkPermissionError() }) {
+                                    Text("Закрыть", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (controlsVisible || !fullscreen) {
                     Row(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(OverlayBg)
@@ -572,6 +640,53 @@ fun LiveViewScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.End,
                     ) {
+                        if (ui.talkVisible) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .background(
+                                        if (ui.holdingTalk) RecAccent else Color(0x44FFFFFF),
+                                        RoundedCornerShape(16.dp),
+                                    )
+                                    .pointerInput(ui.talkVisible) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            down.consume()
+                                            val granted = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (!granted) {
+                                                recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                waitForUpOrCancellation()
+                                            } else {
+                                                viewModel.startTalk()
+                                                try {
+                                                    waitForUpOrCancellation()
+                                                } finally {
+                                                    viewModel.stopTalk()
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Mic,
+                                    contentDescription = "Удерживайте для разговора",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                if (ui.holdingTalk) {
+                                    Text(
+                                        "Говорите...",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        }
                         if (ui.soundVisible) {
                             IconButton(onClick = { viewModel.toggleMute() }) {
                                 Icon(
