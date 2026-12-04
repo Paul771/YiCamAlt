@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Phase 13 planned — 6 plans, checker passed
-last_updated: "2026-12-04T17:37:34.831Z"
-last_activity: 2026-12-04 -- Phase 13 execution started
+stopped_at: Completed 13-01-PLAN.md
+last_updated: "2026-12-04T19:54:49.546Z"
+last_activity: 2026-12-04
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 24
-  completed_plans: 18
+  completed_plans: 19
   percent: 71
 ---
 
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 1 of 6
-Status: Executing Phase 13
-Last activity: 2026-12-04 -- Phase 13 execution started
+Plan: 2 of 6
+Status: Ready to execute
+Last activity: 2026-12-04
 
-Progress: [████░░░░░░] 43%
+Progress: [████████░░] 79%
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Progress: [████░░░░░░] 43%
 | Phase 08 P03 | 16 min | 2 tasks | 4 files |
 | Phase 08 P04 | 9 min | 2 tasks | 1 file |
 | Phase 11 P01 | 5 min | 3 tasks | 3 files |
+| Phase 13 P01 | 1h 43m | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -90,6 +91,11 @@ Recent decisions affecting current work:
 - [Phase 08]: Coordinator busy-guard is target != null (state stays Recording between files; target-null after a split is the re-arm window); orchestration runs on a coordinator-owned non-cancelled worker scope (supervisor closer precedent)
 - [Phase 08]: D-08 saved chip вместо platform Toast (на API 30+ Toast ненадёжно тапается): one-shot clickable Overlay-чип «Запись сохранена» в badge overlay + auto-hide ~4 с; тап = ACTION_VIEW + setDataAndType(uri, video/mp4) + FLAG_GRANT_READ_URI_PERMISSION; uri никогда не логируется (T-8-08)
 - [Phase 08]: REC кнопка в ряду оверлея между archive-кнопками и snapshot (sound / quality / REC / snapshot / fullscreen, D-06); ориентационных ворот кроме существующей видимости ряда нет; idle FiberManualRecord = белый, active StopCircle = RecAccent (0xFFFF5252)
+- [Phase 13]: Digest uri= uses the request URI (RFC 7616 Q2#2 camera convention); DigestAuth stays stateless, RtspClient owns nc/nonce bookkeeping
+
+MP4A-LATM audio = explicit UnsupportedCodec refusal; PCMU/unknown audio ignored (silent live keeps working)
+New FU-A start before previous AU marker abandons the pending AU (pendingResets), never emits truncated units
+Pending FU-A cap 1 MiB (T-13-01); SdpParser total via catch-all Failed guard (T-13-03)
 
 ### Pending Todos
 
@@ -114,9 +120,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T17:34:22.755Z
-Stopped at: Phase 13 planned — 6 plans, checker passed
-Resume file: .planning/phases/13-rtsp-a/13-01-PLAN.md
+Last session: 2026-12-04T19:54:44.004Z
+Stopped at: Completed 13-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 
