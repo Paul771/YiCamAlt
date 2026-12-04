@@ -26,7 +26,7 @@ package com.yicamalt.rtsp
 //     (orchestrator decision 2: v1 = H.264+AAC only, hence UnsupportedCodec covers H.265/MJPEG/aac-latm).
 // END_CHANGE_SUMMARY
 
-enum class BadUrlReason { MALFORMED, NON_RTSP_SCHEME, EMPTY_HOST }
+enum class BadUrlReason { MALFORMED, NON_RTSP_SCHEME, EMPTY_HOST, NOT_FOUND }
 
 sealed interface RtspError {
 

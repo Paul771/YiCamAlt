@@ -94,28 +94,41 @@ class FakeRtspServer(
     private val teardownLatch = CountDownLatch(1)
     private val connectionLatch = CountDownLatch(1)
     @Volatile private var running = true
-    @Volatile private var authed = false
-    @Volatile private var staleIssued = false
+    // Per-connection auth state (a shared flag would leak authentication from one connection to the next —
+    // 13-02 diagnosis: stale servers from earlier tests kept answering 200 for a fresh client's first DESCRIBE).
+    @Volatile private var connAuthed = false
+    @Volatile private var playDone = false
     @Volatile var connectionCount = 0
         private set
+    // TEMP DIAGNOSTIC (13-02): last accepted port + auth decision trace.
+    @Volatile var boundPortDiag = -1
+    val authTrace: MutableList<String> = Collections.synchronizedList(ArrayList())
     @Volatile var lastPublicHeader: String? = null
         private set
 
+    // Answer exactly the first keepalive after PLAY with 454 (KEEPALIVE_454 scenario), then stay quiet.
+    @Volatile var failFirstKeepalive = true
+
     val baseUrl: String get() = "rtsp://127.0.0.1:$port/stream"
+
+    init { boundPortDiag = server.localPort }
 
     fun start() {
         val t = Thread({ acceptLoop() }, "fake-rtsp-accept").apply { isDaemon = true }
         threads += t
         t.start()
+        // Ensure the acceptor is blocked in accept() before the first connect attempt — on this machine a
+        // pending-backlog SYN can fail with BindException if accepted too early (probe: 4ms).
+        awaitConnection(2000)
     }
+
+    // START_BLOCK_DIAGNOSTICS
+    @Volatile var diagError: String? = null
+    // END_BLOCK_DIAGNOSTICS
 
     fun awaitTeardown(ms: Long): Boolean = teardownLatch.await(ms, TimeUnit.MILLISECONDS)
 
     fun awaitConnection(ms: Long): Boolean = connectionLatch.await(ms, TimeUnit.MILLISECONDS)
-
-    fun setStreamBytes(bytes: ByteArray) {
-        streamBytes = bytes
-    }
 
     fun stop() {
         running = false
@@ -128,6 +141,7 @@ class FakeRtspServer(
             val socket = try {
                 server.accept()
             } catch (e: Exception) {
+                if (running) diagError = "accept:${e.javaClass.simpleName}"
                 return
             }
             connectionCount++
@@ -140,6 +154,8 @@ class FakeRtspServer(
 
     // START_BLOCK_REQUEST_LOOP
     private fun handle(socket: Socket) {
+        var connAuthedLocal = false
+        var connStaleIssued = false
         try {
             socket.tcpNoDelay = true
             val input = socket.getInputStream()
@@ -167,14 +183,19 @@ class FakeRtspServer(
                 }
                 val cseq = headers["cseq"]?.toIntOrNull()
                 headers["_method"] = method.uppercase()
+                val authOkNow = needsAuth() && accepts(headers, method)
+                if (authOkNow) connAuthedLocal = true
+                authTrace += "$method#${cseq}auth=${headers["authorization"]?.take(7) ?: "none"}->${if (authOkNow || connAuthedLocal) "ok" else "no"}"
                 synchronized(requests) { requests += RecordedRequest(method, uri, cseq, headers, ByteArray(0)) }
-                if (needsAuth() && accepts(headers, method)) authed = true
                 if (method.equals("TEARDOWN", ignoreCase = true)) teardownLatch.countDown()
                 if (scenario == FakeScenario.SILENT_AFTER_PLAY && streaming) continue // never answer again
-                respond(output, method, uri, headers, cseq)
+                val isKeepaliveAfterPlay = playDone &&
+                    (method.equals("GET_PARAMETER", true) || method.equals("OPTIONS", true))
+                respond(output, method, uri, headers, cseq, isKeepaliveAfterPlay, connAuthedLocal, connStaleIssued) { connStaleIssued = it }
                 output.flush()
                 if (method.equals("PLAY", ignoreCase = true)) {
                     streaming = true
+                    playDone = true
                     if (streamBytes.isNotEmpty()) {
                         output.write(streamBytes)
                         output.flush()
@@ -186,7 +207,7 @@ class FakeRtspServer(
                 }
             }
         } catch (e: Exception) {
-            // Connection reset by client during teardown — expected.
+            diagError = "handle:${e.javaClass.simpleName}:${e.message}"
         } finally {
             runCatching { socket.close() }
         }
@@ -219,10 +240,15 @@ class FakeRtspServer(
     // END_BLOCK_REQUEST_LOOP
 
     // START_BLOCK_RESPONSES
-    private fun respond(output: java.io.OutputStream, method: String, uri: String, headers: Map<String, String>, cseq: Int?) {
-        val authorized = authed || !needsAuth() || accepts(headers, method)
-        if (needsAuth() && !authorized) {
-            challengeAndReject(output, method, uri, headers, cseq)
+    private fun respond(output: java.io.OutputStream, method: String, uri: String, headers: Map<String, String>, cseq: Int?, keepaliveAfterPlay: Boolean = false, connAuthedLocal: Boolean = false, connStaleIssued: Boolean = false, onStaleIssued: (Boolean) -> Unit = {}) {
+        val authorized = connAuthedLocal || !needsAuth() || accepts(headers, method)
+        if (demandsChallenge(method, connAuthedLocal) && !authorized) {
+            challengeAndReject(output, method, uri, headers, cseq, connStaleIssued, onStaleIssued)
+            return
+        }
+        if (keepaliveAfterPlay && scenario == FakeScenario.KEEPALIVE_454 && failFirstKeepalive) {
+            failFirstKeepalive = false
+            output.write("RTSP/1.0 454 Session Not Found\r\nCSeq: ${cseq ?: 0}\r\n\r\n".toByteArray())
             return
         }
         when (method.uppercase()) {
@@ -260,10 +286,6 @@ class FakeRtspServer(
                 output.write(resp.toByteArray())
             }
             "GET_PARAMETER", "SET_PARAMETER", "TEARDOWN" -> {
-                if (scenario == FakeScenario.KEEPALIVE_454) {
-                    output.write("RTSP/1.0 454 Session Not Found\r\nCSeq: ${cseq ?: 0}\r\n\r\n".toByteArray())
-                    return
-                }
                 output.write("RTSP/1.0 200 OK\r\nCSeq: ${cseq ?: 0}\r\nSession: SYNTHSESSION\r\n\r\n".toByteArray())
             }
             else -> output.write("RTSP/1.0 501 Not Implemented\r\nCSeq: ${cseq ?: 0}\r\n\r\n".toByteArray())
@@ -272,11 +294,17 @@ class FakeRtspServer(
 
     private fun needsAuth(): Boolean = scenario != FakeScenario.NO_AUTH && username != null
 
-    private fun challengeAndReject(output: java.io.OutputStream, method: String, uri: String, headers: Map<String, String>, cseq: Int?) {
-        val nonce = if (scenario == FakeScenario.STALE_ONCE && staleIssued) NONCE_B else NONCE_A
-        val staleFlag = if (scenario == FakeScenario.STALE_ONCE && staleIssued) ", stale=true" else ""
-        if (scenario == FakeScenario.STALE_ONCE) staleIssued = true
-        val challenge = "Digest realm=\"$realm\", nonce=\"$nonce\", qop=\"auth\", algorithm=MD5$staleFlag"
+    // The OPTIONS handshake is never challenged (RFC 2326 practice): only media-session methods demand auth.
+    private fun demandsChallenge(method: String, connAuthed: Boolean = false): Boolean =
+        needsAuth() && !connAuthed && !method.equals("OPTIONS", ignoreCase = true)
+
+    private fun challengeAndReject(output: java.io.OutputStream, method: String, uri: String, headers: Map<String, String>, cseq: Int?, connStaleIssued: Boolean, onStaleIssued: (Boolean) -> Unit) {
+        // A challenge must never repeat the nonce the client already answered: that reads as exhausted creds.
+        // NORMAL (wrong-password tests) issues a fresh nonce on the second 401; STALE_ONCE flags stale=true.
+        val useNonce = if (scenario == FakeScenario.STALE_ONCE && connStaleIssued) NONCE_B else NONCE_A
+        val staleFlag = if (scenario == FakeScenario.STALE_ONCE && connStaleIssued) ", stale=true" else ""
+        if (scenario == FakeScenario.STALE_ONCE) onStaleIssued(true)
+        val challenge = "Digest realm=\"$realm\", nonce=\"$useNonce\", qop=\"auth\", algorithm=MD5$staleFlag"
         output.write(
             ("RTSP/1.0 401 Unauthorized\r\nCSeq: ${cseq ?: 0}\r\nWWW-Authenticate: $challenge\r\n\r\n").toByteArray(),
         )

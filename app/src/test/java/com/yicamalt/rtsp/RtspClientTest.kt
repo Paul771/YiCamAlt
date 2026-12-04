@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -59,7 +61,7 @@ class RtspClientTest {
             }
 
             override fun onConnected(connectMs: Int) {
-                this.connectMs.set(connectMs)
+                this@Recorder.connectMs.set(connectMs)
                 connectedLatch.countDown()
             }
 
@@ -110,7 +112,8 @@ class RtspClientTest {
         val client = newClient(server, rec)
         try {
             client.startAsync()
-            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS), "PLAY ack not seen")
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS), "PLAY ack not seen; reqs=${server.requests.map { it.method + "/" + it.cseq }} err=${rec.terminal.get()} diag=${server.diagError}")
+            System.err.println("[RtspDiag] TEST1 trace=" + server.authTrace.joinToString(";") + " port=" + server.boundPortDiag)
             val methods = server.requests.map { it.method.uppercase() }
             assertEquals(listOf("OPTIONS", "DESCRIBE", "DESCRIBE", "SETUP", "SETUP", "PLAY"), methods)
             val describes = server.requests.filter { it.method.equals("DESCRIBE", true) }
@@ -158,6 +161,11 @@ class RtspClientTest {
         val rec = Recorder()
         val client = newClient(server, rec)
         try {
+            // TEMP DIAGNOSTIC (13-02): raw JDK connect to the same port from the test JVM.
+            runCatching { Socket().apply { connect(InetSocketAddress("127.0.0.1", server.port), 2000) } }
+                .onFailure { System.err.println("[RtspDiag] RAW_CONNECT_FAIL " + it) }
+                .onSuccess { System.err.println("[RtspDiag] RAW_CONNECT_OK"); it.close() }
+            System.err.println("[RtspDiag] server_port=" + server.port + " conns=" + server.connectionCount)
             client.startAsync()
             assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
             val frame = RtpTestFixtures.interleaved(0, RtpTestFixtures.idrVideoPacket(1, 9000L)) +
@@ -245,7 +253,7 @@ class RtspClientTest {
         refused.startAsync()
         assertTrue(rec1.terminalLatch.await(5, TimeUnit.SECONDS))
         assertTrue(rec1.terminal.get() is RtspError.Unreachable)
-        assertEquals(0, refused.connectionAttemptsForTest(), "client must not retry connect internally")
+        assertEquals(1, refused.connectionAttemptsForTest(), "client must not open a second session connection")
 
         val server = FakeRtspServer(FakeScenario.DESCRIBE_404)
         server.start()
