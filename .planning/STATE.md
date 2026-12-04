@@ -4,14 +4,14 @@ milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: completed
 stopped_at: Phase 13 context gathered
-last_updated: "2026-12-04T16:55:36.062Z"
+last_updated: "2026-12-04T17:34:01.260Z"
 last_activity: 2026-12-03 — plan 12-03 completed
 progress:
   total_phases: 7
   completed_phases: 5
-  total_plans: 18
+  total_plans: 24
   completed_plans: 18
-  percent: 43
+  percent: 71
 ---
 
 # Project State
