@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: planned
-stopped_at: Phase 13 context gathered
-last_updated: "2026-12-04T17:34:16.276Z"
+stopped_at: Phase 13 planned — 6 plans, checker passed
+last_updated: "2026-12-04T17:34:22.762Z"
 last_activity: 2026-12-03 — plan 12-03 completed
 progress:
   total_phases: 7
@@ -114,9 +114,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T16:55:36.056Z
-Stopped at: Phase 13 context gathered
-Resume file: .planning/phases/13-rtsp-a/13-CONTEXT.md
+Last session: 2026-12-04T17:34:22.755Z
+Stopped at: Phase 13 planned — 6 plans, checker passed
+Resume file: .planning/phases/13-rtsp-a/13-01-PLAN.md
 
 ## Operator Next Steps
 
