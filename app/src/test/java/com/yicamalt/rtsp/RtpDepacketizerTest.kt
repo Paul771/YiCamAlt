@@ -121,8 +121,8 @@ class RtpDepacketizerTest {
         val aus = ArrayList<VideoAu>()
         d.onVideoAu = { aus += it }
         // FU indicator: F=0 NRI=3 (0x60) type 28; FU header S/E bits, nal_type 5.
-        val fuS = byteArrayOf(0x7C.toByte(), 0xE5.toByte(), 1, 2, 3) // S=1,E=0 type=5
-        val fuM = byteArrayOf(0x7C.toByte(), 0x65.toByte(), 4, 5) // S=0,E=0
+        val fuS = byteArrayOf(0x7C.toByte(), 0x85.toByte(), 1, 2, 3) // S=1,E=0 type=5
+        val fuM = byteArrayOf(0x7C.toByte(), 0x05.toByte(), 4, 5) // S=0,E=0
         val fuE = byteArrayOf(0x7C.toByte(), 0x25.toByte(), 6) // S=0,E=1
         d.feed(interleaved(0, rtp(96, 10, 500L, false, fuS)))
         assertEquals(0, aus.size, "partial AU must not emit")
@@ -160,8 +160,9 @@ class RtpDepacketizerTest {
         assertEquals(17, adts.size)
         assertEquals(0xFF.toByte(), adts[0]); assertEquals(0xF1.toByte(), adts[1])
         // profile from config 0x14: objectType=2 (AAC-LC) -> profile field = objectType-1 = 1;
-        // 16 kHz -> freqIdx 7; mono -> channel cfg 1.
-        assertEquals(((0x40 or (1 shl 4) or (7 shl 1)) and 0xFF).toByte(), adts[2])
+        // 16 kHz -> freqIdx 8 (table index); mono -> channel cfg 1.
+        // ADTS byte 2 layout: [profile(2)=01][freqIdx(4)=1000][private(1)=0][chanCfg bit2(1)=0] = 0x60.
+        assertEquals(0x60.toByte(), adts[2])
         // frameLength = 7 + 10 = 17: bits spread over bytes 3..5.
         val frameLength = ((adts[3].toInt() and 0x03) shl 13) or ((adts[4].toInt() and 0xFF) shl 5) or
             ((adts[5].toInt() and 0xF8) shr 3)
@@ -205,7 +206,7 @@ class RtpDepacketizerTest {
         val d = depacketizer()
         val aus = ArrayList<VideoAu>()
         d.onVideoAu = { aus += it }
-        val fuS = byteArrayOf(0x7C.toByte(), 0xE5.toByte(), 1, 2, 3)
+        val fuS = byteArrayOf(0x7C.toByte(), 0x85.toByte(), 1, 2, 3)
         d.feed(interleaved(0, rtp(96, 1, 100L, false, fuS)))
         d.reset()
         // Completing fragment after reset must NOT emit the abandoned AU.
@@ -220,10 +221,12 @@ class RtpDepacketizerTest {
         val d = depacketizer()
         val aus = ArrayList<VideoAu>()
         d.onVideoAu = { aus += it }
-        val big = ByteArray(64 * 1024) { 7 }
+        // 60 KiB fragments: each RTP packet stays within the 16-bit interleaved length field, and 18 of
+        // them push the pending AU past the 1 MiB cap.
+        val big = ByteArray(60 * 1024) { 7 }
         var seq = 0
-        d.feed(interleaved(0, rtp(96, seq++, 100L, false, byteArrayOf(0x7C.toByte(), 0xE5.toByte()) + big)))
-        repeat(20) { d.feed(interleaved(0, rtp(96, seq++, 100L, false, byteArrayOf(0x7C.toByte(), 0x65.toByte()) + big))) }
+        d.feed(interleaved(0, rtp(96, seq++, 100L, false, byteArrayOf(0x7C.toByte(), 0x85.toByte()) + big)))
+        repeat(20) { d.feed(interleaved(0, rtp(96, seq++, 100L, false, byteArrayOf(0x7C.toByte(), 0x05.toByte()) + big))) }
         d.feed(interleaved(0, rtp(96, seq, 100L, true, byteArrayOf(0x7C.toByte(), 0x25.toByte()) + big)))
         assertEquals(0, aus.size)
         assertTrue(d.stats().pendingResets >= 1L)
