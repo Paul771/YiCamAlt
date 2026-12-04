@@ -2,9 +2,9 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-status: completed
+status: planned
 stopped_at: Phase 13 context gathered
-last_updated: "2026-12-04T17:34:01.260Z"
+last_updated: "2026-12-04T17:34:16.276Z"
 last_activity: 2026-12-03 — plan 12-03 completed
 progress:
   total_phases: 7
@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 
 Phase: 13 (RTSP-источники (вариант A)) — READY TO PLAN
 Plan: 0 of TBD
-Status: Phase 12 complete (92 suites / 1210 tests + Mi 9 UAT PASS); ready for Phase 13
+Status: planned
 Last activity: 2026-12-03 — plan 12-03 completed
 
 Progress: [████░░░░░░] 43%
