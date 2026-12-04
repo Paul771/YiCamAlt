@@ -45,7 +45,7 @@ class DigestAuthTest {
         "Digest realm=\"http-auth@example.org\", qop=\"auth\", algorithm=SHA-256, " +
             "nonce=\"7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v\", " +
             "opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\""
-    private const val CNONCE_7616 = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ"
+    private val cnonce7616 = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ"
     // END_BLOCK_FIXTURES
 
     @Test
@@ -55,7 +55,7 @@ class DigestAuthTest {
         val header = DigestAuth.buildAuthorization(
             challenge = c, method = "GET", requestUri = "/dir/index.html",
             username = "Mufasa", password = "Circle of Life",
-            cnonceHex = CNONCE_7616, nc = 1,
+            cnonceHex = cnonce7616, nc = 1,
         )
         assertTrue(header.startsWith("Digest "))
         assertTrue(header.contains("username=\"Mufasa\""))
@@ -63,7 +63,7 @@ class DigestAuthTest {
         assertTrue(header.contains("uri=\"/dir/index.html\""))
         assertTrue(header.contains("nonce=\"7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v\""))
         assertTrue(header.contains("nc=00000001"))
-        assertTrue(header.contains("cnonce=\"$CNONCE_7616\""))
+        assertTrue(header.contains("cnonce=\"$cnonce7616\""))
         assertTrue(header.contains("qop=auth"))
         assertTrue(header.contains("response=\"8ca523f5e9506fed4657c9700eebdbec\""))
         assertTrue(header.contains("opaque=\"FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS\""))
@@ -76,7 +76,7 @@ class DigestAuthTest {
         val header = DigestAuth.buildAuthorization(
             challenge = c, method = "GET", requestUri = "/dir/index.html",
             username = "Mufasa", password = "Circle of Life",
-            cnonceHex = CNONCE_7616, nc = 1,
+            cnonceHex = cnonce7616, nc = 1,
         )
         assertTrue(
             header.contains("response=\"753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1\""),
