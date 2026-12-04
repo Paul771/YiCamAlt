@@ -144,10 +144,18 @@ class SdpParserTest {
         """.trimIndent()
         assertTrue(SdpParser.parse(mjpeg) is SdpResult.Unsupported)
 
-        // Video OK but audio is aac-latm: audio dropped (live keeps working), plan stays Ok with audio=null.
+        // Video OK but audio is aac-latm: the plan refuses (v1 scope = H.264 + AAC-hbr; D-05 probe must show a
+        // clear unsupported reason rather than silently dropping sound — RESEARCH Q3#5 / T-13-03).
         val latm = canonicalSdp.replace("MPEG4-GENERIC/16000/1", "MP4A-LATM/90000")
-        val r = SdpParser.parse(latm) as? SdpResult.Ok
-        assertNotNull(r)
+        val u2 = SdpParser.parse(latm) as? SdpResult.Unsupported
+        assertNotNull(u2, "expected Unsupported for aac-latm audio, got ${SdpParser.parse(latm)}")
+        assertEquals(97, u2!!.error.payloadType)
+        assertEquals("aac-latm", u2.error.encodingName)
+
+        // PCMU audio alongside H264 video: legacy G.711 is ignored (audio=null), live keeps working silent.
+        val pcmu = canonicalSdp.replace("MPEG4-GENERIC/16000/1", "PCMU/8000").replace("mode=AAC-hbr;", "")
+        val r = SdpParser.parse(pcmu) as? SdpResult.Ok
+        assertNotNull(r, "expected Ok with PCMU audio ignored, got ${SdpParser.parse(pcmu)}")
         assertNull(r!!.plan.audio)
     }
 
