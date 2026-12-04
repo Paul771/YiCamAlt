@@ -1,20 +1,17 @@
 ---
-gsd_state_version: "1.0"
+gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-current_phase: 13
-current_phase_name: RTSP-источники (вариант A)
-status: ready
-stopped_at: Completed 12-03-PLAN.md (Phase 12 Complete)
-last_updated: "2026-12-03T20:47:00Z"
-last_activity: 2026-12-03
-last_activity_desc: Phase 12 plan 12-03 (UI, GRACE sync, Mi 9 UAT) completed
-state_head: 747fd45
+status: completed
+stopped_at: Phase 13 context gathered
+last_updated: "2026-12-04T16:55:36.062Z"
+last_activity: 2026-12-03 — plan 12-03 completed
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 18
   completed_plans: 18
+  percent: 43
 ---
 
 # Project State
@@ -38,6 +35,7 @@ Progress: [████░░░░░░] 43%
 ## Performance Metrics
 
 **Velocity:**
+
 - Total plans completed: 0 (v1.1 старт; счётчики сброшены на границе milestone)
 - Average duration: -
 - Total execution time: -
@@ -49,6 +47,7 @@ Progress: [████░░░░░░] 43%
 | 8-14 (v1.1) | 0 | - | - |
 
 **Recent Trend:**
+
 - Last 5 plans: -
 - Trend: -
 
@@ -115,9 +114,9 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-02T19:17:40.347Z
-Stopped at: Completed 11-01-PLAN.md
-Resume file: None
+Last session: 2026-12-04T16:55:36.056Z
+Stopped at: Phase 13 context gathered
+Resume file: .planning/phases/13-rtsp-a/13-CONTEXT.md
 
 ## Operator Next Steps
 
