@@ -2,10 +2,10 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
-status: planned
+status: executing
 stopped_at: Phase 13 planned — 6 plans, checker passed
-last_updated: "2026-12-04T17:34:22.762Z"
-last_activity: 2026-12-03 — plan 12-03 completed
+last_updated: "2026-12-04T17:37:34.831Z"
+last_activity: 2026-12-04 -- Phase 13 execution started
 progress:
   total_phases: 7
   completed_phases: 5
@@ -21,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Phase 13 — RTSP-источники (вариант A)
+**Current focus:** Phase 13 — rtsp-a
 
 ## Current Position
 
-Phase: 13 (RTSP-источники (вариант A)) — READY TO PLAN
-Plan: 0 of TBD
-Status: planned
-Last activity: 2026-12-03 — plan 12-03 completed
+Phase: 13 (rtsp-a) — EXECUTING
+Plan: 1 of 6
+Status: Executing Phase 13
+Last activity: 2026-12-04 -- Phase 13 execution started
 
 Progress: [████░░░░░░] 43%
 
