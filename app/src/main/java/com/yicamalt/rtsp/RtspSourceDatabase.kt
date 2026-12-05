@@ -34,7 +34,9 @@ import javax.inject.Singleton
 
 // START_CHANGE_SUMMARY
 //   LAST_CHANGE: v0.1.0 - GSD plan 13-03 Task 1: created with the BLOCK_INIT_RTSP_DB callback marker mirroring
-//     DatabaseModule's BLOCK_INIT_DB style. YiDatabase / DatabaseModule are deliberately untouched.
+//     DatabaseModule's BLOCK_INIT_DB style. YiDatabase / DatabaseModule are deliberately untouched. The builder
+//     carries zero fallbackToDestructiveMigration-family calls (verified by grep gate); Room 2.6.1 does not mark
+//     the downgrade variant deprecated (javap), so no API substitution was needed.
 // END_CHANGE_SUMMARY
 
 @Database(
@@ -61,8 +63,9 @@ object RtspDatabaseModule {
     @Provides
     @Singleton
     fun provideRtspDatabase(@ApplicationContext context: Context): RtspSourceDatabase =
-        // No fallbackToDestructiveMigration by construction (T-13-08): user-owned rows must never be silently
-        // dropped; an unmigrated version bump fails loudly instead.
+        // No destructive-migration fallback by construction (T-13-08): user-owned rows must never be silently
+        // dropped; an unmigrated version bump fails loudly instead. Room 2.6.1 does not mark the downgrade variant
+        // deprecated (verified via javap), so no API substitution was needed here either.
         Room.databaseBuilder(context, RtspSourceDatabase::class.java, "yicamalt_rtsp.db")
             .addCallback(initCallback)
             .build()
