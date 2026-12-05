@@ -1,0 +1,150 @@
+# Phase 13 Device Verification — RTSP-источники (Xiaomi Mi 9)
+
+**Date:** 2026-12-05 (чек-лист составлен планом 13-06; дриллы выполняет человек)
+**Device:** Xiaomi Mi 9 (`16cc09bd`, Snapdragon 855, Android 11 / MIUI) over USB
+**Plan:** `13-06-PLAN.md` (Task 2 — Physical Mi 9 UAT, gate `blocking-human`)
+**Requirements:** `RTSP-01` (add+persist), `RTSP-02` (live через общий конвейер), `RTSP-03` (survive refresh/logout), `RTSP-04` (snapshot/grid/refusals) + бонус `D-13` (REC из RTSP)
+**Status:** PENDING — все дриллы ниже не выполнены
+
+---
+
+## 1. Build & Pre-Device Gate
+
+- **JVM Test Suite (`:app:testDebugUnitTest :app:assembleDebug --rerun-tasks`, 2026-12-05):** **BUILD SUCCESSFUL — 100 suites, 1289 tests, 0 failures, 0 errors, 2 skipped** (RealLogScanTest без log-файла). Транзиент первого прогона: `EventMediaFilesTest` (Windows @TempDir handle race, вне scope фазы) — изолированные прогоны зелёные ×3, финальный форсированный полный прогон зелёный.
+- **RTSP-таргетный прогон (`--tests "com.yicamalt.rtsp.*" ... --rerun-tasks`):** 290 tests / 0 failures (DigestAuth 7, SdpParser 7, RtpDepacketizer 8, RtspClient 7, RtspCameraLink 6, RtspLinkFactory 11, RtspPersistence 5, AddRtspSourceViewModel 13, CameraListViewModel 22, GridViewModel 8, TransportLinkFactory 4, live-регрессия LiveViewModelTest 61 + LiveProbeViewModelTest 26).
+- **Debug APK (для переноса на телефон):**
+  - **Path:** `E:\Dev\YiCamAlt\app\build\outputs\apk\debug\app-debug.apk`
+  - **Size:** `20742114` bytes (~19.78 MiB)
+  - **SHA256:** `DFDFCE266B36E61E9C136C641956602C12E12C48B98092497AA8EAF5CC9D7EA1`
+- **Установка:** adb-install блокируется MIUI (`INSTALL_FAILED_USER_RESTRICTED`) — конвенция Phase 06: перенести APK на телефон (USB-накопитель/отправка файла) и установить **из Загрузок**. Если система спросит — подтвердить «Установка из неизвестных источников».
+  - Примечание (урок 13-06): если понадобится instrumented-слой (`connectedDebugAndroidTest`), на MIUI также всплывает окно **«Установка через USB»** — нужна галка «Запомнить выбор» + «Установить»; сам androidTest-слой был сломан до 3a091cc (2026-12-05), его прошлые «покрытия» не исполнялись — этот чек-лист полностью ручной, instrumentation не требуется.
+- **Подготовка сети:** телефон и реальная RTSP-камера (Dahua / Reolink / Xiaomi-class, либо второе устройство с RTSP-server-приложением) в одной LAN; знать `rtsp://host[:port]/path`, логин/пароль камеры. Если камеры класса H.265 нет — DV-13-09 помечается N/A с причиной.
+
+---
+
+## 2. Дриллы
+
+> Правила заполнения: `Status` = `[x] PASS` / `[ ] FAIL` / `[ ] N/A (причина)`. В `Observed` — токены/значения без секретов: никаких паролей, nonce, полных userinfo-URL и IPv4 камер в этот лист и в приложенные логи (T-13-17). Логи: `adb -s 16cc09bd logcat -s Timber` (фильтр `[Rtsp]`).
+
+### DV-13-01 — Добавление реальной LAN-камеры (probe-gate, D-01..D-05)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. Вкладка «Камеры» → FAB «+». Проверить: форма ровно 4 поля (URL, логин, пароль, имя) + предупреждающая строка «Соединение не зашифровано (rtsp://)» при rtsp-схеме.
+  2. Вставить `rtsp://user:pass@host:port/path` (SYNTH-учётки реальной камеры в лист не писать!) → проверить: учётки распарсились в отдельные поля, поле URL очищено от userinfo.
+  3. Имя оставить пустым → сохранить → камера появилась с автоименем (токен хоста или «RTSP N») и бейджем RTSP.
+  4. Повторить для второй камеры с явным именем.
+  5. Негативы: (а) неверный пароль → отказ «проверьте логин/пароль» (или эквивалент Unauthorized-текста формы), источник НЕ сохранён; (b) недостижимый хост (выключенная камера/несуществующий IP) → ошибка недоступности, ничего не сохранено; (c) неверный путь/URL (`rtsp://host/nonexistent`, мусор) → ошибка URL, ничего не сохранено.
+- **Ожидаемый результат:** probe (OPTIONS+DESCRIBE+SETUP→TEARDOWN) проходит только на живую камеру; при любом отказе probe список не меняется; логи `[Rtsp][addflow][BLOCK_PROBE] result=...`, `[Rtsp][repo][BLOCK_ADD_SOURCE] result=ok|bad-url`, `[Rtsp][creds][BLOCK_PUT_CREDS] op=put ok=true` — без значений.
+- **Observed:**
+
+### DV-13-02 — Live-просмотр тем же конвейером (RTSP-02)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. Тап по RTSP-строке → открылся обычный `LiveViewScreen` (не сломанный экран).
+  2. Картинка появилась ≤ ~20 с; бейдж соединения LAN-типа; движение кадра заметно (скриншоты 0/30/60 с опционально).
+  3. Если у потока есть AAC-трек: включить звук — звук слышен (стрелма TCP-interleaved, лаг несколько секунд — норма).
+  4. Полноэкранный режим и возврат работают.
+- **Ожидаемый результат:** видео декодируется на SD855 из Annex-B units без reset-шторма; логи `[Rtsp][factory][BLOCK_OPEN_LINK] cam=<hash> transport=RTSP result=started`, handshake/keepalive маркеры `[Rtsp]` без секретов.
+- **Observed:**
+
+### DV-13-03 — Выживание при cloud-refresh и logout/login (RTSP-03, D-09)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. Pull-to-refresh списка камер (облачный fetch проходит) → RTSP-строка на месте, открывается.
+  2. Настройки → Logout → заново Login (тот же аккаунт Yi) → RTSP-строка по-прежнему в списке и открывается БЕЗ облачной сессии сразу после logout тоже (проверить между шагами).
+  3. Force-stop приложения → перезапуск → RTSP-строка цела, пароль подставляется из Keystore (открытие работает без повторного ввода).
+- **Ожидаемый результат:** `yicamalt_rtsp.db` + prefs `yicamalt_rtsp` не затронуты ни replaceAll'ем облачного кэша, ни logout-wipe (JVM-доказательство — RtspPersistenceTest scenario_4; здесь — железо+Keystore).
+- **Observed:**
+
+### DV-13-04 — Снапшот (RTSP-04)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. В live RTSP-камеры нажать snapshot → чип/сообщение о сохранении.
+  2. Галерея → Pictures/YiCamAlt → JPEG существует, кадр соответствует потоку, полное разрешение.
+- **Ожидаемый результат:** snapshot-механизм транспортно-агностичен (TextureView.getBitmap); ошибок нет.
+- **Observed:**
+
+### DV-13-05 — Grid 2×2 смешанных источников (RTSP-04, D-08/D-09)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. Открыть «Сетка 2×2» с Yi-камерами + RTSP-камерой(ми) → RTSP-плитки появляются cloud-first, живут рядом с P2P.
+  2. Переключение звука на плитку → правило одной активной аудио-плитки держится (предыдущая замолчала).
+  3. Баннер деградации caps-probe ведёт себя как раньше (RTSP-слияние на него не влияет).
+  4. Тап по RTSP-плитке → полноэкранный handoff без `ALREADY_OPEN`, Back возвращает в сетку.
+- **Ожидаемый результат:** `GridCoordinator` относится к deviceId прозрачно; RTSP-сессии открываются через тот же CameraLinkFactory.
+- **Observed:**
+
+### DV-13-06 — Отказы неподдерживаемых функций (D-12, RTSP-04)
+- **Статус:** `[ ]`
+- **Шаги:** в live RTSP-камеры проверить:
+  1. PTZ-джойстик отсутствует (скрыт).
+  2. Кнопка talk-back отсутствует (скрыта).
+  3. Панель облачного/SD-архива СКРЫТА (не битый экран, не пустой таймлайн).
+  4. Нажатие на иконку настроек камеры → читаемый toast-отказ (RTSP settings unsupported), приложение живо.
+- **Ожидаемый результат:** три разные формы отказа (hidden / hidden / toast) без крашей и без зависших оверлеев.
+- **Observed:**
+
+### DV-13-07 — Устойчивость: reboot камеры mid-stream + утечки нитей (D-10)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. Во время live RTSP выключить/перезагрузить камеру (или рубить питание PoE).
+  2. Наблюдать: supervisor ретраит с backoff (тот же оверлей статусов, что у P2P), после восстановления камеры поток сам возвращается (wait-for-IDR, картинка снова движется).
+  3. Ручное «Повторить» тоже работает.
+  4. Утечки: во время ретраев `adb -s 16cc09bd shell ps -T <pid> | Select-String rtsp-` (или `adb logcat | Select-String "rtsp-"`) — одна `rtsp-<n>-rx` на активную сессию, старые нити исчезают; после закрытия экрана нитей `rtsp-` не остаётся.
+  5. Из grid открыть ту же RTSP-камеру полноэкранно → нет `ALREADY_OPEN` (drain отработал).
+- **Ожидаемый результат:** поведение идентично P2P-ретраям; link сам никогда не ретраит (терминальный Failed → supervisor).
+- **Observed:**
+
+### DV-13-08 — Бонус D-13: REC из RTSP → играбельный MP4
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. В live RTSP-камеры включить REC, записать ~30 с, остановить → чип «Запись сохранена».
+  2. Тап по чипу / галерея Movies/YiCamAlt → MP4 открывается и играет (видео; звук — если трек был и DV-13-02 подтвердил звук).
+  3. Логи finalize чистые: `[Media][recstore][BLOCK_REC_FINALIZE] result=Saved` (без uri в логах).
+- **Ожидаемый результат:** общие frame-sink'и Phase 8 работают для RTSP без отдельной работы (JVM-гарантия скоупа дана в 13-05; здесь — реальный поток + MediaMuxer на железе).
+- **Observed:**
+
+### DV-13-09 — Камера H.265: явный отказ кодека на probe (если доступна)
+- **Статус:** `[ ]` (N/A — нет H.265-камеры, если так)
+- **Шаги:** добавить поток, где video-трек только H.265 (main profile RTSP-камеры часто переключаются в меню кодека).
+- **Ожидаемый результат:** на probe — различимый текст отказа по кодеку (UnsupportedCodec с именем), источник НЕ сохраняется; НИКАКОГО чёрного экрана/зависшего live. Лог `[Rtsp][probe][BLOCK_PROBE] result=fail kind=UnsupportedCodec`.
+- **Observed:**
+
+### DV-13-10 — Cleartext-warning + redaction sweep логов (D-14, T-13-17)
+- **Статус:** `[ ]`
+- **Шаги:**
+  1. В форме «+» убедиться, что при `rtsp://` видна предупреждающая подпись о незашифрованном соединении; попытка `rtsps://host/live` даёт понятный отказ (TLS вне scope) вместо зависания.
+  2. Прогнать любой add + live + logout сессией и собрать логи:
+     `adb -s 16cc09bd logcat -d -s Timber > build/device-logs/rtsp-uat.txt`
+     затем грепы по `[Rtsp]`-строкам:
+     - пароль/логин из SYNTH-учёток камеры — 0 совпадений;
+     - длинные числовые runs (nonce-подобные, `\b\d{10,}\b`) в `[Rtsp]*` строках — 0;
+     - полная userinfo-форма `rtsp://...:...@` — 0; IPv4-литералы камеры в `[Rtsp]*` строках — 0 (порт/host не должны печататься сырыми).
+  3. Опционально (как в прошлых фазах): прогнать RealLogScanTest над собранным файлом:
+     `powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.test.RealLogScanTest" -PredactionLogFile=E:/Dev/YiCamAlt/build/device-logs/rtsp-uat.txt --rerun-tasks`
+- **Ожидаемый результат:** 0 утечек в `[Rtsp]*` строках; итоговый счётчик записывается сюда.
+- **Redaction sweep summary (count):**
+
+---
+
+## 3. Итог
+
+| Дрилл | Результат |
+|---|---|
+| DV-13-01 add + probe gate | ☐ |
+| DV-13-02 live same pipeline | ☐ |
+| DV-13-03 refresh/logout survival | ☐ |
+| DV-13-04 snapshot | ☐ |
+| DV-13-05 grid mixed | ☐ |
+| DV-13-06 refusals | ☐ |
+| DV-13-07 reboot resilience + threads | ☐ |
+| DV-13-08 REC bonus (D-13) | ☐ |
+| DV-13-09 H.265 refusal | ☐ |
+| DV-13-10 cleartext warning + redaction | ☐ |
+
+**Общий вердикт:** PENDING
+**Resume-сигнал для оркестратора:** `"uat passed"` (с заметками) либо описание проваленных дриллов → gap-closure replan.
+
+---
+
+*Phase: 13-rtsp-a · Plan: 13-06 (Task 2 checkpoint) · Created 2026-12-05 GRACE sync 13-06*
