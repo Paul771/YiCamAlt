@@ -54,3 +54,6 @@ diag_log.txt.1
 *.pfx
 release-signing.properties
 keystore.properties
+
+# Phase 13 UAT lab RTSP server artifacts (local only)
+.rtsp-lab/

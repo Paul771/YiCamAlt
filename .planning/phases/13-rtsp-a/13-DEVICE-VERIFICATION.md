@@ -127,18 +127,62 @@
 
 ---
 
+## 2.5 Прогон агента 2026-12-05 (частичный, автоматизированный) + найденный GAP
+
+Оборудование: Mi 9 (16cc09bd), лабораторный RTSP-сервер на PC 192.168.0.28:8554/live
+(H.264 baseline 640x480@15 + AAC-hbr 44100, TCP-interleaved; скрипты в `.rtsp-lab/`, не коммитятся).
+
+| Дрилл | Результат прогона |
+|---|---|
+| DV-13-01 add+probe | ✅ PASS — userinfo-URL распарсен в поля Логин/Пароль, cleartext-warning виден, probe result=ok → источник сохранён и появился в списке с бейджем RTSP; автоимя «192». Негатив wrong-password: сервер без digest-auth не может дать честный 401 — **NOT TESTED in lab** (нужна реальная камера с auth или сервер с challenge) |
+| DV-13-02 live | ❌ **FAIL — GAP-1 (см. ниже)**: картинка не появляется, badge зависает на Connecting навсегда |
+| DV-13-03 persistence | ⚠️ частично — строка пережила force-stop/restart приложения и открывалась снова; logout/login-цикл и pull-to-refresh НЕ проверены (зависят от GAP-1 для полноты) |
+| DV-13-04..10 | ⛔ blocked на GAP-1 (нет потока в live → snapshot/REC/grid/refusals/resilience не проверяемы) |
+
+### GAP-1 (критический, воспроизведён 4/4): RTSP live никогда не переходит в Streaming
+
+Симптом: OPTIONS/DESCRIBE/SETUP×2/PLAY успешны (server log + `BLOCK_HANDSHAKE stage=playing`),
+RTP-поток реально течёт в приложение (`ps -T`: поток `rtsp-<cam>-rx` жив, heartbeat-диагностика
+показала 4000+ RTP-пакетов channel=0 за 20 c), но `LinkState.Streaming` не публикуется,
+badge = Connecting вечно, терминала нет (ретрах supervisor'а не срабатывает — link не failed).
+
+Локализация по коду (диагностический build с Timber-sink к RtspClient Log, собран сегодня,
+правки откачены до коммита — см. git stash-free revert): цепочка
+`RtspClient pump → dp.feed → dispatchRtp → depacketizeH264 → onVideoAu → RtspCameraLink.onVideoAu → setLiveState(Streaming)`
+обрывается между `dispatchRtp` и `onVideoAu`: пакеты приходят, AU не эмится. Кандидаты-виновники
+(все — JVM-тестируемые места, unit-тесты 13-01 проходили на hand-built фикстурах):
+1. **pt mismatch**: SDP-фикстура сервера отдаёт video pt=96/audio pt=97 — совпадает; но `rtcpChannels`
+   из SETUP пары `(0,1)`: канал 1 = audio pair low... при interleaved=0-1/2-3 видео-канал 0, rtcp={1,3} — ок. Требует точной проверки на real-world chunk-разбивке (feed получает 8 KiB куски, маркер-бит `$` на границах).
+2. **pendingOpen/AU-границы**: lab-сервер шлёт один NAL на пакет с marker=1 (первая версия) и AU-группировку (вторая) — обе дали один и тот же симптом → маловероятно, что только фикстура виновата; нужен тест feed() с adversarial split 8192-byte chunks поверх golden-фикстур.
+3. **SdpParser csd/singleNalOnly interaction** в depacketizeH264 (`packetization-mode=1`).
+
+Диагностическая подсказка для gap-closure плана: временный sink `RtspLog.sink = Timber::d` в YiCamAltApp.onCreate
++ счётчики `DepacketizerStats` (fedBytes/rtpPacketsIn/videoOut/dropped/pendingResets) раз в 100 пакетов —
+сразу покажет, на каком плече теряются байты (dropped vs videoOut). Юнит-репро: RtpDepacketizerTest с feed(),
+режущим golden-поток случайными 8 KiB чанками (как socket read возвращает).
+
+### Прочие находки прогона
+- MIUI: adb-install обычного APK проходит, тестового — требует тапа «Установить» в попапе (закрыто авто-тапом, выбор запомнен).
+- androidTest-слой был сломан со дня создания (LoginScreenTest: RobolectricRunner в instrumented + пробелы в методе ломали dex) — починено сегодня `3a091cc`, connected run 1/1 green. Урок: прошлые «instrumented coverage» фаз 1–12 фактически не исполнялись.
+- Lab-сервер пережил две итерации (StopIteration на цикле ADTS; неблокирующий reader, глотающий keepalive-ответы) — финальная версия в `.rtsp-lab/` рабочая, файлы не коммитятся (gitignore-кандидат).
+
+### Следующий шаг
+`/gsd-plan-phase 13 --gaps` → план закрытия GAP-1 (diagnostic-first: DepacketizerStats юнит-репро на chunked feed, затем fix + повторный device-прогон DV-13-02…10).
+
+---
+
 ## 3. Итог
 
 | Дрилл | Результат |
 |---|---|
-| DV-13-01 add + probe gate | ☐ |
-| DV-13-02 live same pipeline | ☐ |
-| DV-13-03 refresh/logout survival | ☐ |
-| DV-13-04 snapshot | ☐ |
-| DV-13-05 grid mixed | ☐ |
-| DV-13-06 refusals | ☐ |
-| DV-13-07 reboot resilience + threads | ☐ |
-| DV-13-08 REC bonus (D-13) | ☐ |
+| DV-13-01 add + probe gate | ✅ (lab, 2026-12-05; wrong-password негатив — N/A в лабе) |
+| DV-13-02 live same pipeline | ❌ GAP-1 → gap-closure план |
+| DV-13-03 refresh/logout survival | ⚠️ частично (force-stop pass; logout cycle pending GAP-1) |
+| DV-13-04 snapshot | ☐ blocked GAP-1 |
+| DV-13-05 grid mixed | ☐ blocked GAP-1 |
+| DV-13-06 refusals | ☐ blocked GAP-1 |
+| DV-13-07 reboot resilience + threads | ☐ blocked GAP-1 |
+| DV-13-08 REC bonus (D-13) | ☐ blocked GAP-1 |
 | DV-13-09 H.265 refusal | ☐ |
 | DV-13-10 cleartext warning + redaction | ☐ |
 
