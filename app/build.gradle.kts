@@ -294,6 +294,15 @@ val releaseSigningHook = Regex("(assemble|install|bundle|package)Release")
 tasks.matching { releaseSigningHook.matches(it.name) }.configureEach { dependsOn(verifyReleaseSigning) }
 // END_BLOCK_VERIFY_RELEASE_SIGNING
 
+// START_BLOCK_KSP_ROOM_SCHEMA
+// GSD plan 13-03 (RESEARCH Q5#3 latent gap fix): exportSchema=true never wrote JSON because room.schemaLocation
+// was unset. Schemas are committed; RtspSourceDatabase v1 has NO destructive fallback, so its exported schema is
+// the reference for every future explicit migration. Top-level KspExtension block (ksp { arg(...) }).
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+// END_BLOCK_KSP_ROOM_SCHEMA
+
 dependencies {
     // AndroidX core
     implementation("androidx.core:core-ktx:1.12.0")
