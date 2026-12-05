@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-03-PLAN.md
-last_updated: "2026-12-05T10:56:08.862Z"
+stopped_at: Completed 13-04-PLAN.md
+last_updated: "2026-12-05T12:30:57.869Z"
 last_activity: 2026-12-05
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 24
-  completed_plans: 21
+  completed_plans: 22
   percent: 71
 ---
 
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Ready to execute
 Last activity: 2026-12-05
 
-Progress: [█████████░] 88%
+Progress: [█████████░] 92%
 
 ## Performance Metrics
 
@@ -65,6 +65,7 @@ Progress: [█████████░] 88%
 | Phase 13 P02 | 40min | 2 tasks | 5 files |
 | Phase 13 P02 | 40min | 2 tasks | 5 files |
 | Phase 13 P03 | 21min | 2 tasks | 9 files |
+| Phase 13 PP04 | 47min | 3 tasks | 23 files |
 
 ## Accumulated Context
 
@@ -103,6 +104,11 @@ New FU-A start before previous AU marker abandons the pending AU (pendingResets)
 Pending FU-A cap 1 MiB (T-13-01); SdpParser total via catch-all Failed guard (T-13-03)
 
 - [Phase 13]: Separate Room DB yicamalt_rtsp.db (no destructive fallback) + dedicated encrypted prefs yicamalt_rtsp isolate RTSP sources from every cloud-refresh replaceAll and the real logout wipe — proven by JVM tests running CameraRegistry.clearSignedOutData against the second DB. — Separate Room DB yicamalt_rtsp.db (no destructive fallback) + dedicated encrypted prefs yicamalt_rtsp isolate RTSP sources from every cloud-refresh replaceAll and the real logout wipe — proven by JVM tests running CameraRegistry.clearSignedOutData against the second DB.
+- [Phase 13]: RtspCredentialsSource binds the P2pCredentialsSource port with a CONCRETE CameraRegistry delegate (port-to-wrapper while requesting the port is a Dagger cycle); refresh on an rtsp:<id> never networks — proven by subclass-counting tests.
+
+Edit-form prefill leaves login AND password blank = keep-at-store semantics (display URL carries no userinfo per D-03); typed values replace.
+D-05 probe runs the same RtspClient in new probeMode (stop after SETUP video, TEARDOWN, no PLAY) — no second digest implementation; rtsps:// answers Protocol(rtsps-unsupported).
+CameraListViewModelTest merge suites ride an open-class repository flow-double instead of Robolectric+Room (DB survival already proven by RtspPersistenceTest).
 
 ### Pending Todos
 
@@ -127,8 +133,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T10:56:08.841Z
-Stopped at: Completed 13-03-PLAN.md
+Last session: 2026-12-05T12:30:57.854Z
+Stopped at: Completed 13-04-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
