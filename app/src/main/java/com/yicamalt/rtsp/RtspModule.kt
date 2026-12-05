@@ -22,6 +22,11 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
+// START_MODULE_MAP
+//   RtspBindsModule - @Binds: P2pCredentialsSource -> RtspCredentialsSource; RtspCredentialStore -> encrypted store.
+//   RtspConfigModule - @Provides: RtspConfig, the io dispatcher seam for RtspSourcesRepository.
+// END_MODULE_MAP
+
 // START_CHANGE_SUMMARY
 //   LAST_CHANGE: v0.1.0 - GSD plan 13-04 Task 1: created. The old bindP2pCredentialsSource(impl = CameraRegistry)
 //     in camera/CameraBindsModule is REMOVED in the same commit; RtspCredentialsSource requests CameraRegistry
