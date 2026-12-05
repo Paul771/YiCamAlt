@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-04-PLAN.md
-last_updated: "2026-12-05T12:30:57.869Z"
+stopped_at: Completed 13-05-PLAN.md
+last_updated: "2026-12-05T12:53:09.630Z"
 last_activity: 2026-12-05
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 24
-  completed_plans: 22
-  percent: 71
+  completed_plans: 23
+  percent: 96
 ---
 
 # Project State
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-05
 
-Progress: [█████████░] 92%
+Progress: [██████████] 96%
 
 ## Performance Metrics
 
@@ -66,6 +66,7 @@ Progress: [█████████░] 92%
 | Phase 13 P02 | 40min | 2 tasks | 5 files |
 | Phase 13 P03 | 21min | 2 tasks | 9 files |
 | Phase 13 PP04 | 47min | 3 tasks | 23 files |
+| Phase 13 P05 | 35min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -110,6 +111,9 @@ Edit-form prefill leaves login AND password blank = keep-at-store semantics (dis
 D-05 probe runs the same RtspClient in new probeMode (stop after SETUP video, TEARDOWN, no PLAY) — no second digest implementation; rtsps:// answers Protocol(rtsps-unsupported).
 CameraListViewModelTest merge suites ride an open-class repository flow-double instead of Robolectric+Room (DB survival already proven by RtspPersistenceTest).
 
+- [Phase 13]: RTSP live UX gates derive from the credentials port transport (isRtsp), never from the deviceId string shape; AuthFailed emits EditSourceRequested once per transition edge (RTSP only) and AppShell hosts the 13-04 edit dialog over the live screen (D-11 repair path).
+- [Phase 13]: PROTOCOL(404) stays NETWORK-class retries with the URL hint riding Exhausted/Fatal messages (Q6 open-question 3 closed); settings refusals are toast-on-attempt, talk hidden, archive HIDDEN via untouched ArchiveSupport - three refusal shapes by affordance cost (D-12).
+
 ### Pending Todos
 
 None yet.
@@ -133,8 +137,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T12:30:57.854Z
-Stopped at: Completed 13-04-PLAN.md
+Last session: 2026-12-05T12:53:09.611Z
+Stopped at: Completed 13-05-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

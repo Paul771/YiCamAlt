@@ -213,7 +213,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 13-05-PLAN.md — Live/grid integration: RTSP capability gating (talk/archive/settings refusals), AuthFailed/404 repair path → edit-source, linkErrorMessage RTSP cases, grid merged tiles, snapshot/REC confirmation (RTSP-02, RTSP-04)
+- [x] 13-05-PLAN.md — Live/grid integration: RTSP capability gating (talk/archive/settings refusals), AuthFailed/404 repair path → edit-source, linkErrorMessage RTSP cases, grid merged tiles, snapshot/REC confirmation (RTSP-02, RTSP-04)
 
 **Wave 6** *(blocked on Wave 5 completion; blocking device checkpoint)*
 
@@ -251,7 +251,7 @@ Plans:
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 13. RTSP-источники (вариант A) | v1.1 | 4/6 | In Progress|  |
+| 13. RTSP-источники (вариант A) | v1.1 | 6/6 | In Progress|  |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
 ## Coverage
