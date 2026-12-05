@@ -1,5 +1,5 @@
 // FILE: AppShellScreen.kt
-// VERSION: 0.7.1
+// VERSION: 0.8.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Top-level post-login shell: tab host (Cameras / Settings / Events) with session-aware header.
 //   SCOPE: renders active tab content; emits BLOCK_RENDER_SHELL / BLOCK_NAVIGATE_SCREEN markers.
@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.yicamalt.camera.CameraInfo
+import com.yicamalt.ui.cameras.AddRtspSourceDialog
 import com.yicamalt.ui.events.ClipDialog
 import com.yicamalt.ui.events.EventsScreen
 import com.yicamalt.ui.events.EventsViewModel
@@ -62,7 +63,10 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.7.1 - GSD plan 13-04 Task 3: RTSP rows ride the existing tap->LiveViewScreen path unchanged
+//   LAST_CHANGE: v0.8.0 - GSD plan 13-05 Task 1 (D-11): LiveViewScreen overlay hosts AddRtspSourceDialog in edit
+//     mode when the view model emits EditSourceRequested (plain remember editRtspId, cleared on close); RTSP ids
+//     stripped of the "rtsp:" prefix for the dialog contract. Tab switch clears it with the other overlays.
+//   PREVIOUS: v0.7.1 - GSD plan 13-04 Task 3: RTSP rows ride the existing tap->LiveViewScreen path unchanged
 //     (routing proof lives in CameraListViewModelTest + RtspLinkFactoryTest); no shell state or markers changed.
 //   PREVIOUS: v0.7.0 - Phase 10-02 (GRID-01): added TopAppBar GridView button on Cameras tab, plain
 //     remember showGrid state (never rememberSaveable), and GridScreen -> LiveViewScreen handoff.
@@ -113,6 +117,9 @@ fun AppShellScreen(
     var liveArchiveMs by remember { mutableStateOf<Long?>(null) }
     // Same reason: grid visibility stays out of the Bundle.
     var showGrid by remember { mutableStateOf(false) }
+    // D-11 (13-05): an RTSP AuthFailed inside LiveViewScreen asks to edit that source — the live overlay stays
+    // mounted underneath; the dialog is dismissed back to it. Plain remember: the internal id never enters a Bundle.
+    var editRtspId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(openEventsTrigger) {
         if (openEventsTrigger > 0) {
@@ -121,6 +128,7 @@ fun AppShellScreen(
             probeCamera = null
             clipKey = null
             showGrid = false
+            editRtspId = null
             selected = ShellTab.Events.ordinal
         }
     }
@@ -136,15 +144,31 @@ fun AppShellScreen(
 
     val live = liveCamera
     if (live != null) {
-        LiveViewScreen(
-            deviceId = live.deviceId,
-            title = live.name.ifBlank { "Камера" },
-            onClose = {
-                liveCamera = null
-                liveArchiveMs = null
-            },
-            initialArchiveMs = liveArchiveMs,
-        )
+        Box(Modifier.fillMaxSize()) {
+            LiveViewScreen(
+                deviceId = live.deviceId,
+                title = live.name.ifBlank { "Камера" },
+                onClose = {
+                    liveCamera = null
+                    liveArchiveMs = null
+                    editRtspId = null
+                },
+                initialArchiveMs = liveArchiveMs,
+                // D-11: the repair affordance opens the 13-04 edit dialog over the live screen. The row was built
+                // from the merged list at open time, so streamUrl/name are current; after a probe-gated save the
+                // user reopens the camera to reconnect with the new credentials (retry stays available meanwhile).
+                onEditRtspSource = { id -> editRtspId = id },
+            )
+            val editing = editRtspId
+            if (editing != null) {
+                AddRtspSourceDialog(
+                    editId = editing.removePrefix("rtsp:"),
+                    editUrl = live.streamUrl.orEmpty(),
+                    editName = live.name,
+                    onDismiss = { editRtspId = null },
+                )
+            }
+        }
         return
     }
     val probe = probeCamera
@@ -204,6 +228,7 @@ fun AppShellScreen(
                             probeCamera = null
                             clipKey = null
                             showGrid = false
+                            editRtspId = null
                             selected = index
                             // END_BLOCK_NAVIGATE_SCREEN
                         },

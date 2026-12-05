@@ -1,5 +1,5 @@
 // FILE: LiveProbeViewModel.kt
-// VERSION: 0.4.0
+// VERSION: 0.5.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Debug live-probe orchestration for one camera: credentials -> CameraLinkFactory -> FramePipeline ->
 //     VideoDecoder -> Surface, with a value-free status line and explicit Russian refusal / error texts.
@@ -81,7 +81,10 @@ import javax.inject.Inject
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.4.0 - GSD plan 04-04: SD archive probe actions (debug). The link starts with a SdProbeTee that
+//   LAST_CHANGE: v0.5.0 - GSD plan 13-05 Task 1: linkErrorMessage gains the RTSP branches (D-11/D-12 + orchestrator
+//     decision 3): UNSUPPORTED_TRANSPORT -> LiveViewTexts.RTSP_CODEC_HINT, WRONG_PASSWORD -> RTSP_AUTH_HINT,
+//     PROTOCOL(404) -> RTSP_URL_HINT. P2P texts untouched; exhaustive when stays compile-safe.
+//   PREVIOUS: v0.4.0 - GSD plan 04-04: SD archive probe actions (debug). The link starts with a SdProbeTee that
 //     forwards every unit to the FramePipeline, a counting audio sink is set before start (count only, no decode);
 //     on Streaming the session gets one SdProbe (scope = session scope on Dispatchers.IO, 5 s channel ticker);
 //     sdProbe(action) is a no-op without it.
@@ -167,15 +170,20 @@ data class LiveProbeUi(
 
 // START_CONTRACT: linkErrorMessage
 //   PURPOSE: Russian user text for a link failure; value-free (INTERNAL shows only the symbolic code name).
+//     Plan 13-05 RTSP branches (D-11/D-12): UNSUPPORTED_TRANSPORT -> codec refusal, WRONG_PASSWORD -> source
+//     login/password hint, PROTOCOL(404) -> URL hint; all other transports keep the P2P texts unchanged.
 //   INPUTS: { error: LinkError; transport: TransportType? - decides the UNSUPPORTED_TRANSPORT text }
 //   OUTPUTS: { String - non-blank }
 //   SIDE_EFFECTS: none
-//   LINKS: M-UI-LIVE-PROBE, PpppCodes.name, TutkCodes.name
+//   LINKS: M-UI-LIVE-PROBE, PpppCodes.name, TutkCodes.name, LiveViewTexts.RTSP_*
 // END_CONTRACT: linkErrorMessage
 fun linkErrorMessage(error: LinkError, transport: TransportType?): String = when (error.kind) {
     LinkErrorKind.NATIVE_UNAVAILABLE -> "Нативные библиотеки не загружены"
     LinkErrorKind.NO_CREDENTIALS -> "Нет P2P-данных камеры (пароль/лицензия): обновите список камер"
     LinkErrorKind.UNSUPPORTED_TRANSPORT -> when (transport) {
+        // Plan 13-05 (D-12): over RTSP this kind is the codec refusal from RtspCameraLink (Q6 mapping); the text
+        // names the codec family generically — only the payload type travels, never server data (T-13-15).
+        TransportType.RTSP -> LiveViewTexts.RTSP_CODEC_HINT
         TransportType.TUTK -> LiveProbeTexts.TUTK_UNSUPPORTED
         TransportType.LANGTAO -> LiveProbeTexts.TRANSPORT_LANGTAO
         TransportType.UNKNOWN -> LiveProbeTexts.TRANSPORT_UNKNOWN
@@ -186,11 +194,15 @@ fun linkErrorMessage(error: LinkError, transport: TransportType?): String = when
     LinkErrorKind.CREDENTIALS -> "P2P-данные камеры устарели: выйдите и войдите снова"
     LinkErrorKind.NETWORK -> "Нет связи с P2P-серверами"
     LinkErrorKind.BUSY -> "Камера занята (много клиентов)"
-    LinkErrorKind.WRONG_PASSWORD -> "Неверный пароль камеры"
+    // D-11: an RTSP digest-401 is about the source's login/password, not a Yi camera password.
+    LinkErrorKind.WRONG_PASSWORD ->
+        if (transport == TransportType.RTSP) LiveViewTexts.RTSP_AUTH_HINT else "Неверный пароль камеры"
     LinkErrorKind.REMOTE_CLOSED -> "Камера закрыла соединение"
     LinkErrorKind.KICKED -> LiveProbeTexts.KICKED
     LinkErrorKind.TIMEOUT -> "Нет ответа камеры"
-    LinkErrorKind.PROTOCOL -> "Ошибка протокола"
+    // Orchestrator decision 3: RTSP 404 (bad path) names the URL; other protocol codes keep the generic text.
+    LinkErrorKind.PROTOCOL ->
+        if (transport == TransportType.RTSP && error.code == 404) LiveViewTexts.RTSP_URL_HINT else "Ошибка протокола"
     LinkErrorKind.INTERNAL -> "Внутренняя ошибка P2P (код ${codeName(error.code, transport)})"
 }
 

@@ -124,11 +124,15 @@ import java.util.Locale
 //   LiveViewScreen - live view of one camera: TextureView video, badge, sound / HD-SD / REC (D-06) / snapshot /
 //     settings (CameraSettingsSheet) / fullscreen controls, PtzJoystickOverlay (PTZ cameras in live), REC indicator
 //     chip + saved-recording chip in the badge overlay (D-07/D-08), retry / connect, zoom gestures, lifecycle binding,
-//     archive panel / day dialog / fullscreen archive controls.
+//     archive panel / day dialog / fullscreen archive controls, onEditRtspSource repair affordance (13-05 D-11).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.6.0 - GSD plan 12-03 Task 2 (TB-01, TB-02): added Push-to-Talk mic button in BLOCK_OVERLAYS
+//   LAST_CHANGE: v0.7.0 - GSD plan 13-05 Task 1 (D-11/D-12): onEditRtspSource param (default {}), the event
+//     collector handles LiveEvent.EditSourceRequested; talk button hidden for RTSP via ui.talkVisible gating in
+//     the view model. PTZ overlay condition unchanged (rtsp ptzSupported=false). Snapshot/REC ride the shared
+//     sinks untouched (D-13).
+//   PREVIOUS: v0.6.0 - GSD plan 12-03 Task 2 (TB-01, TB-02): added Push-to-Talk mic button in BLOCK_OVERLAYS
 //     with awaitEachGesture + DisposableEffect.onDispose cleanup, RECORD_AUDIO RequestPermission launcher, and
 //     denied-permission banner with Retry / ACTION_APPLICATION_DETAILS_SETTINGS fallback.
 //   PREVIOUS: v0.5.0 - GSD plan 11-03: wired PtzJoystickOverlay in BLOCK_OVERLAYS above BLOCK_GESTURES (gated on
@@ -238,6 +242,8 @@ fun LiveViewScreen(
     title: String,
     onClose: () -> Unit,
     initialArchiveMs: Long? = null,
+    // D-11 (13-05): host opens the AddRtspSourceDialog edit variant for this internal "rtsp:<id>" deviceId.
+    onEditRtspSource: (String) -> Unit = {},
     viewModel: LiveViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -267,6 +273,8 @@ fun LiveViewScreen(
             when (e) {
                 is LiveEvent.Toast -> Toast.makeText(context, e.text, Toast.LENGTH_SHORT).show()
                 is LiveEvent.RecordingSaved -> recSaved = e
+                // D-11 (13-05): RTSP AuthFailed routes to the edit-source dialog (host-owned navigation).
+                is LiveEvent.EditSourceRequested -> onEditRtspSource(e.deviceId)
             }
         }
     }

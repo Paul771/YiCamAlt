@@ -1,5 +1,5 @@
 // FILE: LiveViewModel.kt
-// VERSION: 0.7.0
+// VERSION: 0.8.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Screen state of the live view over LiveSessionSupervisor (M-UI-LIVEVIEW view model).
 //   SCOPE: badge mapping (D-04), auto-connect on open, sound (D-05, D-07), HD/SD (D-06, D-07), snapshot, debug line,
@@ -95,9 +95,9 @@ import javax.inject.Inject
 //     probe, fail-closed (0) when StatFs fails (fakes override all of them).
 //   BadgeTone / LiveBadge / badgeFor - SupervisorState -> badge (D-04).
 //   LiveViewUi - value-free screen snapshot; Phase 8 adds recActive / recSeconds (REC dot + counter, D-07).
-//   LiveEvent - one-shot messages (Toast) and the D-08 RecordingSaved(text, uri) open intent (uri is UI-only and
-//     never logged, T-8-06).
-//   LiveViewTexts - Russian badge, snapshot and recording (REC_*) texts.
+//   LiveEvent - one-shot messages (Toast), the D-08 RecordingSaved(text, uri) open intent (uri is UI-only and
+//     never logged, T-8-06), and EditSourceRequested(deviceId) — the 13-05 D-11 RTSP repair affordance.
+//   LiveViewTexts - Russian badge, snapshot, recording (REC_*) and RTSP refusal (RTSP_*) texts.
 //   LiveViewModel - open / closeScreen / onStop / onStart / connect / retry / toggleMute / toggleQuality /
 //     toggleRecording (D-01..D-05 wiring) / toggleDebug / attachSurface / detachSurface / saveSnapshot;
 //     onPtzDrag / onPtzRelease / setIrMode / setStatusLed (Phase 11 CTRL-03..CTRL-05);
@@ -107,7 +107,12 @@ import javax.inject.Inject
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.7.0 - GSD plan 12-03 Task 1 (TB-01, TB-02): added talkbackEngine() in LiveEnvironment,
+//   LAST_CHANGE: v0.8.0 - GSD plan 13-05 Task 1 (RTSP-02/RTSP-04, D-11/D-12): isRtsp derived from credentials
+//     transport in open(); talkVisible hidden for RTSP; setIrMode/setStatusLed answer RTSP attempts with the
+//     RTSP_SETTINGS_UNSUPPORTED toast (commandPort defaults stay inert); LiveEvent.EditSourceRequested fired once
+//     per AuthFailed transition edge for RTSP only (BLOCK_RTSP_AUTH_EDGE); messageFor reuses linkErrorMessage so
+//     AuthFailed/Exhausted/Fatal all carry the RTSP hints (auth / URL 404 / codec).
+//   PREVIOUS: v0.7.0 - GSD plan 12-03 Task 1 (TB-01, TB-02): added talkbackEngine() in LiveEnvironment,
 //     talkVisible/holdingTalk/talkPermissionDenied in LiveViewUi, half-duplex startTalk/stopTalk (mutes downlink
 //     without AudioTrack teardown and restores only if unmuted before talk), onTalkPermissionResult,
 //     dismissTalkPermissionError, and guaranteed stopTalk() in onStop/closeScreen/onCleared.
@@ -237,6 +242,10 @@ sealed interface LiveEvent {
 
     // D-08: saved recording toast + open intent. The uri is UI-intent-only (plan 08-04) and NEVER logged (T-8-06).
     data class RecordingSaved(val text: String, val uri: Uri) : LiveEvent
+
+    // D-11 (plan 13-05): an RTSP source hit AuthFailed — the screen routes to the edit-source dialog. Carries only
+    // the internal "rtsp:<uuid>" deviceId; no URL, no credentials (T-13-14). Never emitted for cloud cameras.
+    data class EditSourceRequested(val deviceId: String) : LiveEvent
 }
 
 object LiveViewTexts {
@@ -256,6 +265,15 @@ object LiveViewTexts {
     const val REC_NOT_READY = "Нет видео для записи"
     const val REC_FAILED = "Не удалось записать"
     const val REC_STORAGE = "Недостаточно места для записи"
+    // Phase 13 RTSP refusals (D-11/D-12): actionable hints, no URLs or secrets in any of them (T-13-14/T-13-15).
+    const val RTSP_AUTH_HINT = "Проверьте логин/пароль источника"
+    const val RTSP_URL_HINT = "Проверьте URL источника (камера не нашла путь)"
+    const val RTSP_CODEC_HINT = "Поток использует неподдерживаемый кодек (H.265/MJPEG). v1: H.264 + AAC."
+    const val RTSP_SETTINGS_UNSUPPORTED = "Настройки камеры недоступны для RTSP-источника"
+    // D-12 defensive copy: the archive panel is already HIDDEN for RTSP via ArchiveSupport (SdTypes transports
+    // unchanged), so openAt answers HIDDEN and ArchiveTexts.UNSUPPORTED shows; this constant documents the
+    // Yi-only archive guarantee for any future direct affordance.
+    const val RTSP_ARCHIVE_UNSUPPORTED = "Архив доступен только для камер Yi"
     fun retry(n: Int) = "Повтор ($n/5)"
 }
 
@@ -331,6 +349,10 @@ class LiveViewModel @Inject constructor(
     private var deviceId: String? = null
     private var title = LiveViewTexts.DEFAULT_TITLE
     private var transport: TransportType? = null
+    // Plan 13-05 (D-11/D-12): true while the screen is bound to an RTSP source (transport==RTSP from the
+    // credentials port). Gates talk visibility, the settings-sheet refusal and the AuthFailed edit affordance.
+    private var isRtsp = false
+    private var wasAuthFailed = false
     private var supervisor: LiveSessionSupervisor? = null
     private var openScope: CoroutineScope? = null
     private var video: LiveVideoOutput? = null
@@ -357,12 +379,15 @@ class LiveViewModel @Inject constructor(
     private var wasUnmutedBeforeTalk = false
 
     // START_CONTRACT: open
-    //   PURPOSE: Bind the screen to one camera and connect at once (auto-connect, D-04).
-    //   INPUTS: { deviceId: String - cloud uid, never logged or shown; title: String - user-visible camera name }
+    //   PURPOSE: Bind the screen to one camera and connect at once (auto-connect, D-04). For RTSP sources
+    //     (transport==RTSP from the credentials port) the capability refusals of D-12 apply: talk hidden, IR/LED
+    //     attempts toast-refused, PTZ default-false; AuthFailed additionally emits EditSourceRequested (D-11).
+    //   INPUTS: { deviceId: String - cloud uid or "rtsp:<id>", never logged or shown; title: String - user-visible
+    //     camera name }
     //   OUTPUTS: { Unit }
     //   SIDE_EFFECTS: new video output, per-open scope, LiveSessionSupervisor.start(); same camera while open = title
     //     only; another camera = closeScreen() first; BLOCK_OPEN_LIVE log
-    //   LINKS: M-LIVE-SESSION, LiveSessionSupervisor.start
+    //   LINKS: M-LIVE-SESSION, LiveSessionSupervisor.start, RtspCredentialsSource (transport routing)
     // END_CONTRACT: open
     fun open(deviceId: String, title: String, ptzSupported: Boolean? = null) {
         // START_BLOCK_OPEN_LIVE
@@ -380,6 +405,9 @@ class LiveViewModel @Inject constructor(
         this.statusLedEnabled = true
         this.settingsBusy = false
         transport = c?.transport
+        // RTSP gating (13-05): derived from the credentials port, never from the deviceId string shape.
+        isRtsp = c?.transport == TransportType.RTSP
+        wasAuthFailed = false
         muted = true
         audioSwitch.target = null
         current = null
@@ -472,6 +500,20 @@ class LiveViewModel @Inject constructor(
         } else {
             streamingAtMs = null
         }
+        // START_BLOCK_RTSP_AUTH_EDGE
+        // D-11: entering AuthFailed on an RTSP source surfaces the repair affordance exactly once per transition
+        // edge. The event carries only the internal deviceId (T-13-14); cloud cameras have no edit flow and never
+        // receive it.
+        val auth = s is SupervisorState.AuthFailed
+        if (auth && !wasAuthFailed && isRtsp) {
+            val id = deviceId
+            if (id != null) {
+                Timber.d("[LiveView][vm][BLOCK_RTSP_AUTH_EDGE] result=edit-source")
+                _events.tryEmit(LiveEvent.EditSourceRequested(id))
+            }
+        }
+        wasAuthFailed = auth
+        // END_BLOCK_RTSP_AUTH_EDGE
         refresh()
     }
 
@@ -785,6 +827,12 @@ class LiveViewModel @Inject constructor(
     // END_CONTRACT: setIrMode
     fun setIrMode(mode: IrMode) {
         // START_BLOCK_SET_IR_MODE
+        // D-12 (13-05): vendor IOCTRLs do not exist over RTSP — toast-on-attempt instead of a silent no-op.
+        if (isRtsp) {
+            Timber.d("[LiveView][ctrl][BLOCK_SET_IR_MODE] result=rtsp-refusal")
+            _events.tryEmit(LiveEvent.Toast(LiveViewTexts.RTSP_SETTINGS_UNSUPPORTED))
+            return
+        }
         val port = commandPort ?: return
         if (!port.isLive()) return
         val frame = CameraControlCodec.setIrMode(mode, port.bigEndian)
@@ -809,6 +857,12 @@ class LiveViewModel @Inject constructor(
     // END_CONTRACT: setStatusLed
     fun setStatusLed(enabled: Boolean) {
         // START_BLOCK_SET_STATUS_LED
+        // D-12 (13-05): same RTSP refusal as setIrMode — honest disabled state, never a broken screen.
+        if (isRtsp) {
+            Timber.d("[LiveView][ctrl][BLOCK_SET_STATUS_LED] result=rtsp-refusal")
+            _events.tryEmit(LiveEvent.Toast(LiveViewTexts.RTSP_SETTINGS_UNSUPPORTED))
+            return
+        }
         val port = commandPort ?: return
         if (!port.isLive()) return
         val frame = CameraControlCodec.setStatusLed(enabled, port.bigEndian)
@@ -1050,7 +1104,8 @@ class LiveViewModel @Inject constructor(
             irMode = irMode,
             statusLedEnabled = statusLedEnabled,
             settingsBusy = settingsBusy,
-            talkVisible = live && !_archive.value.inArchive,
+            // D-12 (13-05): talk-back is hidden for RTSP — the link has no backchannel in v1 (RTSP-TB-01 deferred).
+            talkVisible = live && !isRtsp && !_archive.value.inArchive,
             holdingTalk = holdingTalk,
             talkPermissionDenied = talkPermissionDenied,
         )
