@@ -113,7 +113,11 @@ import java.time.ZoneOffset
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.6.0 - GSD plan 12-03 Task 1: added START_BLOCK_TALKBACK_TESTS (PTT start/stop, downlink
+//   LAST_CHANGE: v0.7.0 - GSD plan 13-05 Task 1 (RTSP-02/RTSP-04, D-11/D-12): START_BLOCK_RTSP_LIVE_TESTS —
+//     RTSP transport gating (talk hidden, quality stays capability-gated, PTZ default-false), AuthFailed →
+//     «логин/пароль» hint + one EditSourceRequested per transition edge (never for P2P cams), PROTOCOL(404)
+//     URL hint on Fatal and after Exhausted retries, UNSUPPORTED_TRANSPORT codec refusal text.
+//   PREVIOUS: v0.6.0 - GSD plan 12-03 Task 1: added START_BLOCK_TALKBACK_TESTS (PTT start/stop, downlink
 //     mute/restore without AudioTrack teardown, onStop/closeScreen/onCleared cleanup, permission-denied state).
 //   PREVIOUS: v0.5.0 - GSD plan 11-02 Task 3: added START_BLOCK_CAMERA_CONTROL_TESTS (ptzSupported gating,
 //     PTZ drag throttling, guaranteed PTZ_STOP on release & onStop, IR 3-state, Status LED toggle, 817 sync, RedactionScanner).
@@ -1358,4 +1362,184 @@ class LiveViewModelTest {
         scanner.assertClean(recorder.bufferText(), extraLiterals = listOf(LIVE_DEVICE_ID) + LIVE_SECRETS)
     }
     // END_BLOCK_TALKBACK_TESTS
+
+    // START_BLOCK_RTSP_LIVE_TESTS
+    // Plan 13-05 Task 1 (RTSP-02/RTSP-04): live experience for an RTSP source matches P2P semantics with
+    // distinct, actionable failure UX (D-11/D-12) and honest capability refusals. Synthetic rtsp id keeps the
+    // "rtsp:<uuid>" shape of RtspSourcesRepository.deviceId without any real host (RedactionScanner-safe).
+    private fun rtspCreds() = liveCreds(transport = TransportType.RTSP).copy(
+        p2pId = "",
+        initString = null,
+        licenseKey = null,
+        ptzSupported = false,
+    )
+
+    // newVm() must run FIRST (it initializes the lateinit `links`); creds.stored is read per supervisor attempt,
+    // so flipping it after newVm but before open still reaches both the VM and the supervisor.
+    private fun TestScope.rtspVm(initial: LinkState = LinkState.Connecting): LiveViewModel {
+        val v = newVm()
+        creds.stored = rtspCreds()
+        links.defaultInitial = initial
+        v.open(LIVE_DEVICE_ID, "Двор RTSP")
+        runCurrent()
+        return v
+    }
+
+    @Test
+    fun `rtsp open gates talk and quality, ptz stays default-false`() = vmTest {
+        val v = rtspVm()
+        link.flow.value = LinkState.Streaming(
+            LinkInfo(TransportType.RTSP, LinkMode.LAN, lan = true, connectMs = 90), authOk = true,
+        )
+        runCurrent()
+        val ui = v.snap()
+        assertEquals("LAN", ui.badge.text)
+        // D-12: talk-back is not supported over RTSP — button hidden (RtspCameraLink never starts talkback).
+        assertFalse(ui.talkVisible)
+        // PTZ overlay condition: credentials.ptzSupported=false default (no device_info fetch for RTSP).
+        assertFalse(ui.ptzSupported)
+        // Quality stays capability-gated: the real RtspCameraLink publishes LinkCapabilities(resolutionSwitch =
+        // false) (13-02 contract); FakeCameraLink starts at the UNKNOWN default, so the test scripts the same.
+        link.capabilitiesFlow.value = LinkCapabilities(resolutionSwitch = false)
+        runCurrent()
+        link.videoSink!!.onVideoUnit(keyUnit(seq = 1))
+        advance(1_000)
+        assertFalse(v.snap().qualityVisible)
+        // Sound still follows audio frames (unchanged shared path).
+        assertFalse(v.snap().soundVisible)
+        link.audioSinkSet!!.onAudioUnit(aacUnit())
+        advance(1_000)
+        assertTrue(v.snap().soundVisible)
+        // Archive panel already HIDDEN via ArchiveSupport.supports(RTSP)==false (SdTypes unchanged).
+        assertEquals(ArchivePanel.HIDDEN, v.archive.value.panel)
+    }
+
+    @Test
+    fun `rtsp auth failed shows login-password hint and asks to edit the source once per edge`() = vmTest {
+        val v = newVm()
+        creds.stored = rtspCreds()
+        links.defaultInitial = LinkState.Failed(LinkError(LinkErrorKind.WRONG_PASSWORD, 401))
+        v.open(LIVE_DEVICE_ID, "Двор RTSP")
+        val events = collectEvents(v)
+        advance(40_000)
+        val ui = v.snap()
+        assertEquals("Ошибка пароля", ui.badge.text)
+        assertTrue(ui.showRetry)
+        assertTrue(ui.message!!.contains("логин/пароль"), ui.message!!)
+        assertEquals(listOf<LiveEvent>(LiveEvent.EditSourceRequested(LIVE_DEVICE_ID)), events)
+        // Retry re-enters AuthFailed: a fresh transition edge fires the event again (still one per edge).
+        v.retry()
+        advance(40_000)
+        assertEquals(2, events.count { it is LiveEvent.EditSourceRequested })
+        scanner.assertClean(recorder.bufferText(), extraLiterals = LIVE_SECRETS)
+    }
+
+    @Test
+    fun `cloud camera auth failed never emits EditSourceRequested`() = vmTest {
+        val v = newVm()
+        creds.stored = liveCreds(transport = TransportType.TNP)
+        links.defaultInitial = LinkState.Failed(LinkError(LinkErrorKind.WRONG_PASSWORD, -20009))
+        v.open(LIVE_DEVICE_ID, "Кухня")
+        val events = collectEvents(v)
+        advance(40_000)
+        assertEquals("Неверный пароль камеры", v.snap().message)
+        assertTrue(events.none { it is LiveEvent.EditSourceRequested })
+    }
+
+    @Test
+    fun `rtsp protocol 404 shows URL hint on fatal and after exhausted retries`() = vmTest {
+        // Q6 open-question 3 resolution: PROTOCOL stays NETWORK-class (retries keep working); the hint rides the
+        // message on Exhausted. The Fatal rendering exercises the same messageFor branch (orchestrator decision 3).
+        val v = newVm()
+        creds.stored = rtspCreds()
+        links.defaultInitial = LinkState.Failed(LinkError(LinkErrorKind.PROTOCOL, 404))
+        v.open(LIVE_DEVICE_ID, "Двор RTSP")
+        runCurrent()
+        advance(40_000)
+        var ui = v.snap()
+        assertEquals(BadgeTone.ERROR, ui.badge.tone)
+        assertTrue(ui.showRetry)
+        assertTrue(ui.message!!.contains("URL"), ui.message!!)
+        // Manual retry still opens a new link (the first Exhausted consumed attempts 1..5; the fresh run adds 5).
+        v.retry()
+        advance(40_000)
+        assertEquals(10, links.opens)
+        ui = v.snap()
+        assertTrue(ui.message!!.contains("URL"), ui.message!!)
+        // A non-404 protocol code keeps the generic protocol text (no false URL claim).
+        v.closeScreen()
+        runCurrent()
+        links.defaultInitial = LinkState.Failed(LinkError(LinkErrorKind.PROTOCOL, 461))
+        v.open(LIVE_DEVICE_ID, "Двор RTSP")
+        runCurrent()
+        advance(40_000)
+        assertEquals("Ошибка протокола", v.snap().message)
+    }
+
+    @Test
+    fun `rtsp settings attempt refuses with a toast while commands stay inert`() = vmTest {
+        val v = rtspVm()
+        link.flow.value = LinkState.Streaming(
+            LinkInfo(TransportType.RTSP, LinkMode.LAN, lan = true, connectMs = 90), authOk = true,
+        )
+        runCurrent()
+        val events = collectEvents(v)
+        // D-12 «понятный отказ»: the vendor IOCTRL sheet answers with a refusal instead of silently no-op'ing.
+        v.setIrMode(IrMode.ON)
+        runCurrent()
+        assertEquals(LiveEvent.Toast(LiveViewTexts.RTSP_SETTINGS_UNSUPPORTED), events.last())
+        v.setStatusLed(false)
+        runCurrent()
+        assertEquals(2, events.count { it == LiveEvent.Toast(LiveViewTexts.RTSP_SETTINGS_UNSUPPORTED) })
+        // No IOCTRL ever reaches the RTSP link (commandPort defaults refuse; nothing sent).
+        assertTrue(link.sentIoCtrl.isEmpty())
+        assertFalse(v.snap().settingsBusy)
+        scanner.assertClean(recorder.bufferText(), extraLiterals = LIVE_SECRETS)
+    }
+
+    @Test
+    fun `rtsp snapshot rides the shared sink path and stays transport agnostic`() = vmTest {
+        // D-13 scope guarantee at the VM layer: saveSnapshot guards only on decoder Rendering + bitmap — the
+        // same code path P2P uses (no transport branch). The full REC/snapshot device proof is drill 13-06.
+        val v = rtspVm()
+        link.flow.value = LinkState.Streaming(
+            LinkInfo(TransportType.RTSP, LinkMode.LAN, lan = true, connectMs = 90), authOk = true,
+        )
+        runCurrent()
+        val events = collectEvents(v)
+        val bitmap = mockk<Bitmap>(relaxed = true)
+        store.result = SnapshotResult.Saved
+        env.videos[0].status.value = RENDERING
+        runCurrent()
+        v.saveSnapshot(bitmap)
+        runCurrent()
+        assertEquals(1, store.calls)
+        assertEquals(LiveEvent.Toast(LiveViewTexts.SNAPSHOT_SAVED), events.last())
+        // REC toggle passes the same rendering guard into the coordinator (transport never inspected here).
+        v.toggleRecording()
+        runCurrent()
+        assertEquals(1, recStore.openCalls)
+        assertTrue(v.snap().recActive)
+    }
+
+    @Test
+    fun `linkErrorMessage rtsp cases name codec and login hints`() {
+        assertEquals(
+            LiveViewTexts.RTSP_CODEC_HINT,
+            linkErrorMessage(LinkError(LinkErrorKind.UNSUPPORTED_TRANSPORT, 96), TransportType.RTSP),
+        )
+        assertEquals(
+            "Проверьте логин/пароль источника",
+            linkErrorMessage(LinkError(LinkErrorKind.WRONG_PASSWORD, 401), TransportType.RTSP),
+        )
+        assertEquals(
+            "Проверьте URL источника (камера не нашла путь)",
+            linkErrorMessage(LinkError(LinkErrorKind.PROTOCOL, 404), TransportType.RTSP),
+        )
+        assertEquals("Ошибка протокола", linkErrorMessage(LinkError(LinkErrorKind.PROTOCOL, 461), TransportType.RTSP))
+        // P2P texts unchanged (regression).
+        assertEquals("Неверный пароль камеры", linkErrorMessage(LinkError(LinkErrorKind.WRONG_PASSWORD, 0), TransportType.TNP))
+        assertEquals("TUTK-камеры пока не поддерживаются", linkErrorMessage(LinkError(LinkErrorKind.UNSUPPORTED_TRANSPORT, 0), TransportType.TUTK))
+    }
+    // END_BLOCK_RTSP_LIVE_TESTS
 }
