@@ -1837,6 +1837,83 @@
       <phase-follow-up>Execute Mi 9 Talk-Back UAT in 12-DEVICE-VERIFICATION.md (plan 12-03 Task 3)</phase-follow-up>
       <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="ready" />
     </V-M-MEDIA-TALKBACK>
+
+    <V-M-RTSP-LINK MODULE="M-RTSP-LINK" PRIORITY="high" STATUS="passed-jvm-device-pending">
+      <test-files>
+        <file>app/src/test/java/com/yicamalt/rtsp/DigestAuthTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/rtsp/SdpParserTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/rtsp/RtpDepacketizerTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/rtsp/RtspClientTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/rtsp/RtspCameraLinkTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/rtsp/RtspLinkFactoryTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/p2p/TransportLinkFactoryTest.kt</file>
+      </test-files>
+      <module-checks>
+        <check-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.rtsp.DigestAuthTest" --tests "com.yicamalt.rtsp.SdpParserTest" --tests "com.yicamalt.rtsp.RtpDepacketizerTest" --tests "com.yicamalt.rtsp.RtspClientTest" --tests "com.yicamalt.rtsp.RtspCameraLinkTest" --tests "com.yicamalt.rtsp.RtspLinkFactoryTest" --tests "com.yicamalt.p2p.TransportLinkFactoryTest"</check-1>
+        <check-2>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleDebug</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success" evidence-type="unit" status="passed">DigestAuthTest (7): RFC 7616 §3.9.1 published vectors byte-exact (MD5 8ca523f5..., SHA-256 753927fa...), RFC 2617 §3.5 legacy vector both qop forms, bestChallenge preference SHA-256 &gt; MD5 and qop &gt; none, stale shouldRetry, Basic fallback</scenario-1>
+        <scenario-2 kind="success" evidence-type="unit" status="passed">SdpParserTest (7): canonical H.264+AAC-hbr golden SDP with sprop -> start-coded csd, no-sprop track, packetization-mode absent = mode 1, multi-track first-H264 policy with ignoredVideoTracks, typed refusals H.265/MJPEG/MP4A-LATM, malformed input total Failed, SizeLength/IndexLength parse</scenario-2>
+        <scenario-3 kind="success" evidence-type="unit" status="passed">RtpDepacketizerTest (8): $-framing byte-at-a-time split tolerance, control bytes separated on CRLFCRLF, single-NAL / STAP-A / FU-A golden AUs (00 00 00 01 start codes, keyframe via NAL type 5), abandon-on-new-S rule, AAC-hbr -> complete ADTS rebuild, RTCP drop counter, reset() mid-stream safety, 1 MiB pending cap counts pendingResets</scenario-3>
+        <scenario-4 kind="success" evidence-type="unit" status="passed">RtspClientTest (7) against loopback FakeRtspServer: full handshake digest 401-replay with CSeq discipline, stale-nonce retry, keepalive-454 routed by CSeq terminates, silent-server re-send, bounded TEARDOWN, 64 KiB header cap, connectionAttempts == 1 after failure (never-retry)</scenario-4>
+        <scenario-5 kind="success" evidence-type="unit" status="passed">RtspCameraLinkTest (6): happy path LAN Connected -> Streaming with VideoUnit(codecId=78, useCount=0, Annex-B payload) + AudioUnit(codecId=138 ADTS); full Q6 mapError table verified through supervisor classify()/classifyClosed(); never-retry zero extra connections; close idempotent bounded; start/close ×20 soak leaves zero rtsp-* threads alive (T-13-04); capabilities refusals (resolutionSwitch=false, talk/ioctrl defaults)</scenario-5>
+        <scenario-6 kind="success" evidence-type="unit" status="passed">RtspLinkFactoryTest (11) + TransportLinkFactoryTest (4): one-session-per-deviceId ALREADY_OPEN refusal, store-password-first resolution with credentials fallback for anonymous sources, registry release via onClosed, RTSP dispatch branch</scenario-6>
+        <scenario-7 kind="device" evidence-type="trace" status="pending">Mi 9 UAT (13-DEVICE-VERIFICATION.md DV-13-01..DV-13-10): real-camera digest quirks (qop=auth, MERCURY one-shot), TCP-interleaved decode latency on Snapdragon 855, camera-reboot reconnect via supervisor backoff, REC-from-RTSP MP4 (D-13), H.265 refusal text at add-probe</scenario-7>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Rtsp][client] BLOCK_HANDSHAKE stage=connected / stage=playing / method=&lt;m&gt; result=unauthorized action=replay (value-free tokens only; T-13-05 — the protocol core keeps an android-free no-op sink, Timber wiring lives above)</marker-1>
+        <marker-2>[Rtsp][rtp][BLOCK_*] value-free counters only (fed/framesIn/videoOut/dropped/pendingResets/rtcpDropped)</marker-2>
+        <marker-3>[Rtsp][link][BLOCK_ERROR_MAPPING] / [Rtsp][factory][BLOCK_OPEN_LINK] cam=&lt;hash&gt; transport=RTSP result=started|refused</marker-3>
+        <marker-4>[Rtsp][probe][BLOCK_PROBE] result=ok|fail|scheme-unsupported (never host/user/pass/URL)</marker-4>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>RedactionScanner clean across every rtsp suite: no raw password, nonce (≥10-digit runs), userinfo URL, or IPv4 host literal in any emitted log or toString (T-13-02/T-13-05; SYNTH hosts + RFC public vectors only in fixtures)</assertion-1>
+        <assertion-2>Zero `^import android` in all app/src/main/java/com/yicamalt/rtsp protocol-core files (JVM-testability contract, grep gate in plans 13-01/13-02)</assertion-2>
+        <assertion-3>Thread.getAllStackTraces delta of rtsp-* names empty after start/close ×20 (soak, T-13-04)</assertion-3>
+      </required-trace-assertions>
+      <gate-evidence>
+        <evidence-1>2026-12-05 plan 13-06 full gate (:app:testDebugUnitTest :app:assembleDebug --rerun-tasks): rtsp core suites green — DigestAuth 7, SdpParser 7, RtpDepacketizer 8, RtspClient 7, RtspCameraLink 6, RtspLinkFactory 11, TransportLinkFactory 4 (49 tests, 0 failures); live regression LiveViewModelTest 61 + LiveProbeViewModelTest 26 green unmodified</evidence-1>
+        <evidence-2>Dependency gate: git diff across 13-01..13-05 bases vs HEAD on app/build.gradle.kts / libs.versions.toml / gradle shows only the 13-03 ksp schemaLocation block (+9 lines) — zero new packages (T-13-SC accept)</evidence-2>
+      </gate-evidence>
+      <phase-follow-up>Execute Mi 9 RTSP device drills in .planning/phases/13-rtsp-a/13-DEVICE-VERIFICATION.md (plan 13-06 Task 2 human UAT)</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="conditional" />
+    </V-M-RTSP-LINK>
+
+    <V-M-RTSP-SOURCES MODULE="M-RTSP-SOURCES" PRIORITY="high" STATUS="passed-jvm-device-pending">
+      <test-files>
+        <file>app/src/test/java/com/yicamalt/rtsp/RtspPersistenceTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/ui/cameras/AddRtspSourceViewModelTest.kt</file>
+        <file>app/src/test/java/com/yicamalt/ui/cameras/CameraListViewModelTest.kt</file>
+      </test-files>
+      <module-checks>
+        <check-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.rtsp.RtspPersistenceTest" --tests "com.yicamalt.ui.cameras.AddRtspSourceViewModelTest" --tests "com.yicamalt.ui.cameras.CameraListViewModelTest"</check-1>
+        <check-2>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:assembleDebug</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success" evidence-type="unit" status="passed">RtspPersistenceTest (5, Robolectric JUnit4 vintage): row+secret round-trip with display URL free of userinfo (D-03); PRAGMA column list asserts NO password column ever (SEC-04); p2p replaceAll(emptyList()) cannot reach yicamalt_rtsp prefs (T-13-07); scenario_4 runs the REAL CameraRegistry.clearSignedOutData() logout wipe — cameras/p2p/events erased, RTSP row and secret stay readable (RTSP-03/D-09); update null=KEEP / blank=CLEAR semantics</scenario-1>
+        <scenario-2 kind="success" evidence-type="unit" status="passed">AddRtspSourceViewModelTest (13): pasted user:pass@host moves credentials into fields keeping a clean display URL; malformed URL refuses probing; auto-name host token / «RTSP N»; probe BEFORE writing (D-05) persists row+secret only on pass; Unreachable/Unauthorized/UnsupportedCodec errors save NOTHING; every RtspError variant maps to a ProbeErrorText; edit prefill blank password = keep; delete wipes row+secret; double-tap runs exactly one probe; cleartext warning flag true iff scheme rtsp (D-14)</scenario-2>
+        <scenario-3 kind="success" evidence-type="unit" status="passed">CameraListViewModelTest (22 incl. 5 RTSP merge suites): RTSP rows appended after cloud cameras in every settled state, survive replaceAll(empty) and render alongside staleError when the cloud half fails (D-06/D-09); GridViewModelTest (8 incl. 2 RTSP suites) merges rtspRepo.list() cloud-first via shared toCameraInfo (13-05)</scenario-3>
+        <scenario-4 kind="structural" evidence-type="unit" status="passed">In-test structural source assertion: the putPassword path of RtspCredentialStore.kt contains no editor .clear() call; shell grep gates: yicamalt_rtsp.db present and destructive-fallback token ABSENT in RtspSourceDatabase.kt; committed app/schemas/com.yicamalt.rtsp.RtspSourceDatabase/1.json contains "tableName": "rtsp_sources" (migration baseline, RESEARCH Q5#3)</scenario-4>
+        <scenario-5 kind="device" evidence-type="trace" status="pending">Mi 9 UAT (13-DEVICE-VERIFICATION.md): EncryptedSharedPreferences Keystore behavior on device (Phase 1 precedent), wrong-password add refusal leaves nothing in the list after app restart, RTSP row survives pull-to-refresh AND logout/login cycle on hardware</scenario-5>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Rtsp][db][BLOCK_INIT_RTSP_DB] schema v&lt;n&gt; created</marker-1>
+        <marker-2>[Rtsp][creds][BLOCK_PUT_CREDS] op=put|remove ok=true|false code=RTSP_STORE_FAILED (count-only, ids and values never logged)</marker-2>
+        <marker-3>[Rtsp][repo][BLOCK_ADD_SOURCE | BLOCK_UPDATE_SOURCE | BLOCK_DELETE_SOURCE] result=ok|bad-url</marker-3>
+        <marker-4>[Rtsp][addflow][BLOCK_PARSE | BLOCK_PROBE | BLOCK_SAVE | BLOCK_DELETE] result tokens only</marker-4>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Redaction assertion (T-13-09/T-13-10): no scripted scan finds a Timber call under ui/cameras or rtsp interpolating a password/userinfo variable; RtspSource/RtspUrlParts toString print host as ██ (IPv4 rule); logs never carry the stored URL with userinfo</assertion-1>
+        <assertion-2>RtspCredentialsSource refresh(rtsp:&lt;id&gt;) performs ZERO network calls (subclass-counting test against the concrete CameraRegistry delegate, T-13-13)</assertion-2>
+      </required-trace-assertions>
+      <gate-evidence>
+        <evidence-1>2026-12-05 plan 13-06 full gate: RtspPersistenceTest 5, AddRtspSourceViewModelTest 13, CameraListViewModelTest 22, GridViewModelTest 8 — 0 failures; combined rtsp+integration run 290 tests / 0 failures (--rerun-tasks)</evidence-1>
+        <evidence-2>Hilt graph gate: :app:hiltJavaCompileDebug exit 0 with the rebound port (no delegation cycle, plan 13-04 deviation 1); live/grid/supervisor suites ran unmodified green (T-13-13)</evidence-2>
+      </gate-evidence>
+      <phase-follow-up>Device drills DV-13-01/03 in .planning/phases/13-rtsp-a/13-DEVICE-VERIFICATION.md (plan 13-06 Task 2 human UAT)</phase-follow-up>
+      <autonomy-score commands="fast" scenarios="both" markers="observable" followup="device-check" rating="conditional" />
+    </V-M-RTSP-SOURCES>
   </ModuleVerification>
 
   <AutonomyReadiness>
@@ -1873,6 +1950,8 @@
     <module id="M-LIVE-RECORD" rating="ready" reason="REC end-to-end lifecycle, HD↔SD self-split, and D-03/D-04 auto-stop drills device-verified on Mi 9 in plan 08-05" />
     <module id="M-GRID-SESSION" rating="conditional" reason="JVM unit and soak tests passed (12/12); Mi 9 concurrent TNP+TUTK and Snapdragon 855 VPU spike tracked in 10-DEVICE-VERIFICATION.md" />
     <module id="M-UI-GRID" rating="ready" reason="DEBT-02 Robolectric GridViewModelTest passed (6/6); Mi 9 UAT tracked in 10-DEVICE-VERIFICATION.md" />
+    <module id="M-RTSP-LINK" rating="conditional" reason="in-house RTSP client JVM-proven vs FakeRtspServer + RFC vectors (49 tests incl. soak); real-camera digest quirks, SD855 interleaved decode and REC-from-RTSP device-verified only after 13-DEVICE-VERIFICATION.md DV-13-*" />
+    <module id="M-RTSP-SOURCES" rating="conditional" reason="persistence isolation + probe gate JVM-proven (RtspPersistenceTest runs the real logout wipe); Keystore behavior and add-flow UX on device pending 13-DEVICE-VERIFICATION.md" />
     <global-gate>Autonomous multi-agent execution is allowed once: (1) TestInfrastructure harnesses exist and compile, (2) all "ready" modules pass module-local checks, (3) every "conditional" module has its stop-conditions implemented and a captured sample on disk referenced in docs. Until then, run $grace-execute (sequential) only.</global-gate>
   </AutonomyReadiness>
 
@@ -2090,6 +2169,24 @@
         <evidence-4>Plan 07-04: Signed release APK 1.0.2 (versionCode 10002) verified by tools/check-release-apk.ps1 RESULT=PASS; installed and verified on Xiaomi Mi 9</evidence-4>
       </required-evidence>
     </Gate-GSD-Phase-7>
+
+    <Gate-GSD-Phase-13 PHASE="GSD 13-rtsp-a (RTSP sources, RTSP-01..04)" STATUS="in-progress">
+      <goal>Add an external rtsp:// camera by URL+credentials with a mandatory probe, live it through the shared pipeline, survive cloud refresh and logout, snapshot/grid/REC behavior; refusals for PTZ/talk/archive are readable.</goal>
+      <commands>
+        <command-1>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest :app:assembleDebug --rerun-tasks</command-1>
+        <command-2>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:testDebugUnitTest --tests "com.yicamalt.rtsp.*" --tests "com.yicamalt.ui.cameras.AddRtspSourceViewModelTest" --tests "com.yicamalt.p2p.TransportLinkFactoryTest"</command-2>
+        <command-3>powershell -NoProfile -ExecutionPolicy Bypass -File tools/gradle.ps1 :app:hiltJavaCompileDebug (rebound P2pCredentialsSource graph compiles without a delegation cycle)</command-3>
+      </commands>
+      <required-evidence>
+        <evidence-1>2026-12-05 plan 13-06 full gate (:app:testDebugUnitTest :app:assembleDebug --rerun-tasks): BUILD SUCCESSFUL — 100 suites, 1289 tests, 0 failures, 2 skipped (RealLogScanTest without a log file); APK app/build/outputs/apk/debug/app-debug.apk packaged. One transient EventMediaFilesTest failure in the first pass (Windows @TempDir RandomAccessFile handle race, out-of-scope Phase 9 test) — isolated reruns green ×3 and the final forced full run green; same known-flaky family as EventMediaRepositoryTest.purge</evidence-1>
+        <evidence-2>RTSP evidence line: rtsp core 49 tests (DigestAuth 7, SdpParser 7, RtpDepacketizer 8, RtspClient 7, RtspCameraLink 6, RtspLinkFactory 11, TransportLinkFactory 4) + persistence/UI 48 (RtspPersistence 5, AddRtspSourceViewModel 13, CameraListViewModel 22 incl. 5 merge suites, GridViewModel 8 incl. 2 merge suites) all green under --rerun-tasks; combined targeted run 290 tests / 0 failures</evidence-2>
+        <evidence-3>Device gate pending: DV-13-01..DV-13-10 in .planning/phases/13-rtsp-a/13-DEVICE-VERIFICATION.md (plan 13-06 Task 2 human UAT on Xiaomi Mi 9 against a real LAN RTSP camera; MIUI install-via-Загрузки convention from Phase 06)</evidence-3>
+      </required-evidence>
+      <notes>
+        <note-1>Risk/lesson recorded during 13-06 preparation: the instrumented androidTest layer was broken-until-2026-12-05 (fixed in 3a091cc), so prior phases' "instrumented coverage" claims were never actually executed on that layer — all phase gates since then rest on JVM suites + manual device drills. If a future checklist needs instrumentation on MIUI, test-APK installs require confirming the on-device popup «Установка через USB» (checkbox «Запомнить выбор» + «Установить»), otherwise INSTALL_FAILED_USER_RESTRICTED.</note-1>
+        <note-2>Out of scope by design (ROADMAP Phase 13): rtsps/TLS, UDP fallback, HEVC decode, ONVIF discovery, RTSP talk-back/PTZ, offline alerts, recording from grid tiles.</note-2>
+      </notes>
+    </Gate-GSD-Phase-13>
 
     <Gate-Phase-4 PHASE="Phase-4">
       <goal>All features polished, push notifications working, UX complete, ready for release build.</goal>

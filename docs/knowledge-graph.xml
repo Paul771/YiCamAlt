@@ -962,6 +962,68 @@
       <change-summary phase="12-talk-back-dvustoronniy-zvuk" plan="12-02" verification="jvm-passed">2026-12-03: TalkbackAudioEngine + TalkbackAudioEngineTest (4 tests) implemented and JVM-verified.</change-summary>
     </M-MEDIA-TALKBACK>
 
+    <M-RTSP-LINK NAME="RtspClient/RtspCameraLink" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>In-house pure-Kotlin RTSP client (TCP-interleaved only, RFC 7616 digest, H.264+AAC-hbr policy) plus the RtspCameraLink CameraLink adapter so external rtsp:// cameras ride the unmodified live/grid/rec/snapshot pipeline (GSD Phase 13, RTSP-02).</purpose>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspTypes.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/DigestAuth.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/SdpParser.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtpDepacketizer.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspClient.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspCameraLink.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspLinkFactory.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspProbe.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspModule.kt</path>
+      <depends>M-STREAM-CORE, M-P2P-CREDS, M-RTSP-SOURCES</depends>
+      <verification-ref>V-M-RTSP-LINK</verification-ref>
+      <annotations>
+        <type-RtspError PURPOSE="Sealed seven variants Unreachable | Unauthorized | BadUrl | UnsupportedCodec | Protocol | SessionExpired | Timeout, value-free toString each; Q6 maps onto LinkErrorKind" />
+        <export-DigestAuth PURPOSE="Stateless RFC 7616 challenge parse + Authorization build (MD5/-sess, SHA-256/-sess, qop=auth/qop-less), bestChallenge preference, stale shouldRetry, basic fallback (BLOCK vectors in DigestAuthTest)" />
+        <export-SdpParser PURPOSE="Total SDP -> RtspMediaPlan: first-H264-video-track policy, sprop -> Annex-B csd, AAC-hbr fmtp, typed Unsupported/Failed (BLOCK_PARSE_SDP)" />
+        <export-RtpDepacketizer PURPOSE="$-framing state machine, H.264 single/STAP-A/FU-A -> Annex-B VideoAu, AAC-hbr -> ADTS AudioAu, RTCP drop, reset(), 1 MiB pending cap (T-13-01)" />
+        <export-RtspClient PURPOSE="Blocking dialog over one TCP socket OPTIONS->DESCRIBE->SETUP->PLAY->pump->TEARDOWN, CSeq-routed keepalive with any 4xx/5xx terminating (Q3#8), 64 KiB header cap, probeMode stop-after-SETUP (BLOCK_HANDSHAKE, BLOCK_KEEPALIVE, BLOCK_TEARDOWN, BLOCK_TERMINAL)" />
+        <export-RtspCameraLink PURPOSE="CameraLink: LAN Connected, constant useCount=0 units codecId 78/138, capabilities.resolutionSwitch=false, never-retry terminal states, bounded close ~2s + onClosed release hook, one rtsp-&lt;n&gt;-rx thread per session (BLOCK_ERROR_MAPPING)" />
+        <export-RtspLinkFactory PURPOSE="One-session-per-deviceId registry (ALREADY_OPEN FailedLink refusal), resolves URL parts from the repository row and password from the encrypted store (BLOCK_OPEN_LINK)" />
+        <export-RtspProbe PURPOSE="D-05 availability gate via one RtspClient(probeMode) dialog; rtsps:// -> Protocol(rtsps-unsupported); no writes (BLOCK_PROBE)" />
+        <export-FakeRtspServer PURPOSE="Loopback scriptable RTSP server fixture (digest challenge, stale nonce, keepalive-454, silent/drop scenarios, HEVC_SDP refusal) reusable across the rtsp suites" />
+      </annotations>
+      <tests>app/src/test/java/com/yicamalt/rtsp/DigestAuthTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/rtsp/SdpParserTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/rtsp/RtpDepacketizerTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/rtsp/RtspClientTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/rtsp/RtspCameraLinkTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/rtsp/RtspLinkFactoryTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/rtsp/FakeRtspServer.kt</tests>
+      <change-summary phase="13-rtsp-a" plan="13-01" verification="jvm-passed">2026-12-04: protocol core (RtspTypes/DigestAuth/SdpParser/RtpDepacketizer) — 22 JVM tests vs RFC 7616 §3.9.1 + golden fixtures, zero new dependencies.</change-summary>
+      <change-summary phase="13-rtsp-a" plan="13-02" verification="jvm-passed">2026-12-05: RtspClient + RtspCameraLink vs loopback FakeRtspServer — 35 tests green incl. Q6 classify mapping, never-retry, close ×20 soak (zero leaked threads). Keepalive answers routed by CSeq on the mixed stream (fix of the paused red test).</change-summary>
+      <change-summary phase="13-rtsp-a" plan="13-04" verification="jvm-passed">2026-12-05: TransportType.RTSP dispatch + RtspLinkFactory + RtspProbe landed; RtspClient gained probeMode; RtspLinkFactoryTest 11 green.</change-summary>
+      <change-summary phase="13-rtsp-a" plan="13-06" verification="jvm-passed-device-pending">2026-12-05 GRACE sync: module records added to development-plan.xml; device drills DV-13-* pending human UAT (13-DEVICE-VERIFICATION.md).</change-summary>
+    </M-RTSP-LINK>
+
+    <M-RTSP-SOURCES NAME="RtspSourcesPersistence" TYPE="DATA_LAYER" STATUS="implemented">
+      <purpose>User-owned RTSP source storage: separate Room DB yicamalt_rtsp.db v1 (no destructive fallback anywhere) + dedicated encrypted prefs yicamalt_rtsp (per-key API) behind RtspSourcesRepository; credentials port rebound to the composing RtspCredentialsSource (GSD Phase 13, RTSP-01/RTSP-03).</purpose>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspSourceEntity.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspSourceDao.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspSourceDatabase.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspCredentialStore.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspSourcesRepository.kt</path>
+      <path>app/src/main/java/com/yicamalt/rtsp/RtspCredentialsSource.kt</path>
+      <path>app/src/main/res/xml/network_security_config.xml</path>
+      <path>app/schemas/com.yicamalt.rtsp.RtspSourceDatabase/1.json</path>
+      <depends>M-P2P-CREDS, M-CAMERA-LIST</depends>
+      <verification-ref>V-M-RTSP-SOURCES</verification-ref>
+      <annotations>
+        <type-RtspSourceEntity PURPOSE="rtsp_sources row (UUID id, name, scheme, host, port, path, username, timestamps) — NO password column ever (D-04/SEC-04), flag-only toString (T-13-09)" />
+        <export-RtspSourceDatabase PURPOSE="Room v1 file yicamalt_rtsp.db; builder carries zero fallbackToDestructiveMigration-family calls (T-13-08); committed schema JSON is the migration baseline (BLOCK_INIT_RTSP_DB)" />
+        <export-RtspCredentialStore PURPOSE="EncryptedSharedPreferences file yicamalt_rtsp, rtsp: key prefix, strictly per-key put/remove — immune to the p2p replaceAll edit().clear() trap (T-13-07, RESEARCH Q5#5); InMemory twin for JVM tests (BLOCK_PUT_CREDS)" />
+        <export-RtspSourcesRepository PURPOSE="CRUD facade: parseRtspUrl (userinfo out per D-03), display URL without userinfo, row-first/secret-last pairing, update null=KEEP / blank=CLEAR, deviceId rtsp:&lt;uuid&gt;, credentialsFor, shared toCameraInfo mapper, JVM test-seam constructors (BLOCK_ADD_SOURCE, BLOCK_UPDATE_SOURCE, BLOCK_DELETE_SOURCE)" />
+        <export-RtspCredentialsSource PURPOSE="Bound P2pCredentialsSource: rtsp ids resolve locally (refresh NEVER networks, T-13-13), others delegate to the CONCRETE CameraRegistry (concrete request avoids the Dagger delegation cycle)" />
+      </annotations>
+      <tests>app/src/test/java/com/yicamalt/rtsp/RtspPersistenceTest.kt</tests>
+      <tests>app/src/test/java/com/yicamalt/ui/cameras/AddRtspSourceViewModelTest.kt</tests>
+      <change-summary phase="13-rtsp-a" plan="13-03" verification="jvm-passed">2026-12-05: separate DB + encrypted store + repository landed; RtspPersistenceTest 5/5 incl. the REAL CameraRegistry.clearSignedOutData() logout-wipe scenario; room.schemaLocation KSP fix exported both schema JSONs.</change-summary>
+      <change-summary phase="13-rtsp-a" plan="13-04" verification="jvm-passed">2026-12-05: RtspCredentialsSource rebound at the Hilt port; AddRtspSourceViewModel probe-gated add/edit form (13 behaviors); network_security_config.xml cleartext policy wired (D-14).</change-summary>
+    </M-RTSP-SOURCES>
+
     <!-- CrossLinks: module dependencies -->
     <CrossLink from="M-HTTP" to="M-CONFIG" relation="uses for base URL config" />
     <CrossLink from="M-LOCAL-DB" to="M-CONFIG" relation="uses for DB config" />
@@ -988,6 +1050,7 @@
     <CrossLink from="M-TUTK-LINK" to="M-P2P-NATIVE" relation="drives IOTC/AV sessions" />
     <CrossLink from="M-TUTK-LINK" to="M-STREAM-CORE" relation="LE frame heads, nonce + HMAC auth, start command" />
     <CrossLink from="M-TUTK-LINK" to="M-TNP-LINK" relation="TransportLinkFactory dispatches TNP to TnpLinkFactory" />
+    <CrossLink from="M-RTSP-LINK" to="M-TUTK-LINK" relation="TransportLinkFactory gained the RTSP -> RtspLinkFactory dispatch branch (plan 13-04, shared FailedLink refusal shape)" />
     <CrossLink from="M-UI-LIVE-PROBE" to="M-TUTK-LINK" relation="opens TUTK cameras through TransportLinkFactory" />
     <CrossLink from="M-EVENT-PLAYBACK" to="M-EVENT" relation="media refs: mediaFor / refreshMedia through the MediaRefSource port" />
     <CrossLink from="M-EVENT-PLAYBACK" to="M-LOCAL-DB" relation="EventDao thumb path and clip row lookup" />
@@ -1078,5 +1141,14 @@
     <CrossLink from="M-MEDIA-TALKBACK" to="M-STREAM-CORE" relation="wraps encoded raw AAC frames into 7-byte ADTS headers via TalkbackCodec.wrapAdts" />
     <CrossLink from="M-LIVE-SESSION" to="M-TNP-LINK" relation="SupervisorTalkbackPort routes talk-back ch=1 frames and 848/849 IOCTRLs to TnpCameraLink" />
     <CrossLink from="M-LIVE-SESSION" to="M-TUTK-LINK" relation="SupervisorTalkbackPort routes talk-back ch=4 AVAPIs.avSendAudioData and 848/849 IOCTRLs to TutkCameraLink" />
+    <CrossLink from="M-RTSP-LINK" to="M-STREAM-CORE" relation="implements CameraLink/VideoUnitSink contract; Annex-B H.264 VideoUnit(codecId=78) + complete-ADTS AudioUnit(codecId=138) with constant useCount=0 reach FramePipeline/AudioPipeline unchanged" />
+    <CrossLink from="M-RTSP-LINK" to="M-P2P-CREDS" relation="opens with P2pCredentials(transport=RTSP, deviceId rtsp:&lt;uuid&gt;, password from the encrypted store)" />
+    <CrossLink from="M-RTSP-LINK" to="M-RTSP-SOURCES" relation="RtspLinkFactory/RtspProbe resolve host/port/path/username from the source row and the password from RtspCredentialStore" />
+    <CrossLink from="M-RTSP-SOURCES" to="M-P2P-CREDS" relation="builds P2pCredentials(transport=RTSP) via RtspCredentialsSource (rebound at the P2pCredentialsSource port, concrete CameraRegistry delegate)" />
+    <CrossLink from="M-UI-SHELL" to="M-RTSP-SOURCES" relation="CameraListViewModel merges rtsp rows after cloud cameras (badge, Изменить/Удалить); AddRtspSourceDialog writes through RtspSourcesRepository behind the RtspProbe gate" />
+    <CrossLink from="M-UI-GRID" to="M-RTSP-SOURCES" relation="GridViewModel.openGrid merges rtspRepo.list() via shared RtspSource.toCameraInfo() cloud-first (D-09 offline usability)" />
+    <CrossLink from="M-GRID-SESSION" to="M-RTSP-LINK" relation="grid tiles open RTSP deviceIds through the same CameraLinkFactory port -> RtspLinkFactory, coordinator unchanged" />
+    <CrossLink from="M-UI-LIVEVIEW" to="M-RTSP-LINK" relation="live gating derived from the credentials transport isRtsp: talk hidden, settings toast refusal, archive HIDDEN, linkErrorMessage RTSP cases, EditSourceRequested on the AuthFailed edge (D-11/D-12)" />
+    <CrossLink from="M-LIVE-SESSION" to="M-RTSP-LINK" relation="classify()/classifyClosed() consume the Q6 LinkErrorKind mapping (WRONG_PASSWORD 401 / PROTOCOL 404 / OFFLINE / UNSUPPORTED_TRANSPORT pt) with P2P-identical retry semantics (D-10)" />
   </Project>
 </KnowledgeGraph>
