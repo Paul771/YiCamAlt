@@ -21,8 +21,6 @@ import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 // START_MODULE_MAP
 //   FakeScenario - NORMAL | NO_AUTH | SILENT_AFTER_PLAY | KEEPALIVE_454 | DESCRIBE_404 | DROP_MID_STREAM | STALE_ONCE.
@@ -94,15 +92,9 @@ class FakeRtspServer(
     private val teardownLatch = CountDownLatch(1)
     private val connectionLatch = CountDownLatch(1)
     @Volatile private var running = true
-    // Per-connection auth state (a shared flag would leak authentication from one connection to the next —
-    // 13-02 diagnosis: stale servers from earlier tests kept answering 200 for a fresh client's first DESCRIBE).
-    @Volatile private var connAuthed = false
     @Volatile private var playDone = false
     @Volatile var connectionCount = 0
         private set
-    // TEMP DIAGNOSTIC (13-02): last accepted port + auth decision trace.
-    @Volatile var boundPortDiag = -1
-    val authTrace: MutableList<String> = Collections.synchronizedList(ArrayList())
     @Volatile var lastPublicHeader: String? = null
         private set
 
@@ -110,8 +102,6 @@ class FakeRtspServer(
     @Volatile var failFirstKeepalive = true
 
     val baseUrl: String get() = "rtsp://127.0.0.1:$port/stream"
-
-    init { boundPortDiag = server.localPort }
 
     fun start() {
         val t = Thread({ acceptLoop() }, "fake-rtsp-accept").apply { isDaemon = true }
@@ -121,10 +111,6 @@ class FakeRtspServer(
         // pending-backlog SYN can fail with BindException if accepted too early (probe: 4ms).
         awaitConnection(2000)
     }
-
-    // START_BLOCK_DIAGNOSTICS
-    @Volatile var diagError: String? = null
-    // END_BLOCK_DIAGNOSTICS
 
     fun awaitTeardown(ms: Long): Boolean = teardownLatch.await(ms, TimeUnit.MILLISECONDS)
 
@@ -141,7 +127,6 @@ class FakeRtspServer(
             val socket = try {
                 server.accept()
             } catch (e: Exception) {
-                if (running) diagError = "accept:${e.javaClass.simpleName}"
                 return
             }
             connectionCount++
@@ -183,9 +168,10 @@ class FakeRtspServer(
                 }
                 val cseq = headers["cseq"]?.toIntOrNull()
                 headers["_method"] = method.uppercase()
+                // Per-connection auth state: a shared flag would leak authentication from one connection to the
+                // next (13-02 diagnosis trap).
                 val authOkNow = needsAuth() && accepts(headers, method)
                 if (authOkNow) connAuthedLocal = true
-                authTrace += "$method#${cseq}auth=${headers["authorization"]?.take(7) ?: "none"}->${if (authOkNow || connAuthedLocal) "ok" else "no"}"
                 synchronized(requests) { requests += RecordedRequest(method, uri, cseq, headers, ByteArray(0)) }
                 if (method.equals("TEARDOWN", ignoreCase = true)) teardownLatch.countDown()
                 if (scenario == FakeScenario.SILENT_AFTER_PLAY && streaming) continue // never answer again
@@ -207,7 +193,7 @@ class FakeRtspServer(
                 }
             }
         } catch (e: Exception) {
-            diagError = "handle:${e.javaClass.simpleName}:${e.message}"
+            // The socket died mid-script (client close / scripted drop): normal end of this connection.
         } finally {
             runCatching { socket.close() }
         }

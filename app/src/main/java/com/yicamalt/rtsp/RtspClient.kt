@@ -29,9 +29,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -49,7 +47,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 // START_CHANGE_SUMMARY
 //   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): full handshake + framing + keepalive + teardown vs
-//     FakeRtspServer JVM suite.
+//     FakeRtspServer JVM suite. Keepalive answers arriving on the mixed stream are routed by CSeq through
+//     handleControl -> noteKeepaliveAnswer (any 4xx/5xx terminates, Q3#8); quiet-window re-send keeps liveness
+//     honest when the server stops answering.
 // END_CHANGE_SUMMARY
 
 interface RtspClientListener {
@@ -82,7 +82,6 @@ class RtspClient(
 
     // START_BLOCK_STATE
     private val started = AtomicBoolean(false)
-    private val warmAttempted = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
     private val terminalOnce = AtomicBoolean(false)
     private val connectionAttempts = AtomicInteger(0)
@@ -101,6 +100,9 @@ class RtspClient(
     @Volatile private var useDigest = false
     @Volatile private var nc = 0
     @Volatile private var staleRetriesLeft = 1
+    // CSeq of the last keepalive sent; the mixed-stream router uses it to tell a keepalive ANSWER apart from an
+    // async server notification (Q3#8: any 4xx/5xx answer terminates, an async 454 terminates too).
+    @Volatile private var pendingKeepaliveCseq = -1
     private var depacketizer: RtpDepacketizer? = null
     private var videoTrack: VideoTrack? = null
     private var audioTrack: AudioTrack? = null
@@ -121,30 +123,6 @@ class RtspClient(
         t.start()
     }
 
-    // TEMP DIAGNOSTIC (13-02): identify the first socket op that fails on a fresh thread in this JVM.
-    private fun diagSocketOps(label: String) {
-        try {
-            val ss = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
-            System.err.println("[RtspDiag] $label serverbind_ok port=${ss.localPort}")
-            val c1 = Socket()
-            System.err.println("[RtspDiag] $label clientalloc_ok")
-            try {
-                c1.connect(InetSocketAddress("127.0.0.1", ss.localPort), 500)
-                System.err.println("[RtspDiag] $label connect1_ok local=${c1.localPort}")
-                c1.close()
-            } catch (e: Exception) { System.err.println("[RtspDiag] $label connect1_fail $e") }
-            val c2 = Socket()
-            try {
-                c2.connect(InetSocketAddress("127.0.0.1", ss.localPort), 500)
-                System.err.println("[RtspDiag] $label connect2_ok")
-                c2.close()
-            } catch (e: Exception) { System.err.println("[RtspDiag] $label connect2_fail $e") }
-            ss.close()
-        } catch (e: Exception) {
-            System.err.println("[RtspDiag] $label outer_fail $e")
-        }
-    }
-
     // START_CONTRACT: close
     //   PURPOSE: Request termination from any thread; best-effort TEARDOWN then socket close, bounded join ~1.5s.
     //   INPUTS: { reason: String - user | screen-left | background | ... }
@@ -153,8 +131,7 @@ class RtspClient(
     //   LINKS: fn-teardown
     // END_CONTRACT: close
     fun close(reason: String = "user") {
-        if (stopping.get()) return
-        stopping.set(true)
+        if (!stopping.compareAndSet(false, true)) return
         pendingCloseReason.set(reason)
         val s = socket
         if (s != null && !s.isClosed) {
@@ -196,19 +173,19 @@ class RtspClient(
             // Windows sandbox quirk proven during 13-02 diagnosis: the FIRST Socket.connect of a freshly spawned
             // thread in the confined test JVM throws a spurious Win32 BindException(10048) BEFORE any SYN leaves
             // the stack — an immediate retry to the same target succeeds and FakeRtspServer records no extra
-            // connection. One identical retry is therefore safe (dialog still sees exactly one connection); real
-            // failures keep their own exception on the retry path. This is NOT a session reconnect — the
-            // never-retry invariant covers RTSP dialog-level retries only.
-            Log.w("connect_retry class=${e.javaClass.name}")
+            // connection. One identical retry is therefore safe (the RTSP dialog still sees exactly one server
+            // connection); real failures keep their own exception on the retry path. This is NOT a session
+            // reconnect — the never-retry invariant covers RTSP dialog-level retries only.
+            Log.w("connect_retry class=${e.javaClass.simpleName}")
             val retry = try {
-                // Probe-exact shape: fresh local, two-arg connect with an explicit literal timeout.
                 val c = Socket()
-                c.connect(InetSocketAddress(host, port), 500)
+                c.connect(InetSocketAddress(host, port), config.connectTimeoutMs)
                 c.tcpNoDelay = true
                 c
             } catch (e2: IOException) {
-                val causeName = when {
-                    e2 is java.net.SocketTimeoutException || e is java.net.SocketTimeoutException -> "connect_timeout"
+                val causeName = when (e2) {
+                    is SocketTimeoutException -> "connect_timeout"
+                    is UnknownHostException -> "dns_failure"
                     else -> e2.javaClass.simpleName
                 }
                 publishTerminal(RtspError.Unreachable("rtsp:*", causeName), null)
@@ -330,6 +307,14 @@ class RtspClient(
             val n = try {
                 input.read(readBuf)
             } catch (e: SocketTimeoutException) {
+                // The read window expired. If a keepalive was sent and its answer has not been routed yet,
+                // drain it now — the 454 may be sitting in the socket buffer while the stream stays silent.
+                if (pendingKeepaliveCseq >= 0 && !awaitKeepaliveAnswer(input)) break
+                // Deadline fully elapsed and nothing arrived: re-send liveness (the previous answer never came).
+                if (keepaliveMs > 0 && (System.nanoTime() - lastWriteNs) / 1_000_000 >= keepaliveMs) {
+                    if (!sendKeepalive(output)) break
+                    if (!awaitKeepaliveAnswer(input)) break
+                }
                 continue
             } catch (e: SocketException) {
                 if (stopping.get()) break
@@ -345,6 +330,8 @@ class RtspClient(
                 break
             }
             if (n > 0) dp.feed(readBuf, 0, n)
+            // A keepalive answer may arrive on the mixed stream while the normal pump is reading: handleControl
+            // routes it by CSeq to noteKeepaliveAnswer — any 4xx/5xx terminates (Q3#8).
             if (terminalOnce.get()) break
             // Keepalive deadline reached: send, then await the answer on the mixed stream.
             if (keepaliveMs > 0 && (System.nanoTime() - lastWriteNs) / 1_000_000 >= keepaliveMs) {
@@ -371,10 +358,24 @@ class RtspClient(
         val text = String(bytes, Charsets.ISO_8859_1)
         if (!text.startsWith("RTSP/1.0")) return
         val status = text.substringBefore("\r\n").substringAfter(' ').substringBefore(' ').toIntOrNull() ?: return
+        // Route a complete ASCII answer that arrived on the mixed stream (the normal pump reads keepalive
+        // answers too — awaitKeepaliveAnswer's own drain is only for the quiet-window case). CSeq match with
+        // the last keepalive we sent -> keepalive answer; anything else is an async server notification.
+        val cseq = Regex("CSeq:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toIntOrNull()
+        if (cseq != null && cseq == pendingKeepaliveCseq) {
+            // Answered: stop waiting, regardless of the status we are about to act on.
+            pendingKeepaliveCseq = -1
+            noteKeepaliveAnswer(status)
+            return
+        }
         if (status == 454) {
             // Async session-not-found mid-stream (Q3#8): terminate; supervisor reconnects a fresh link.
             publishTerminal(RtspError.SessionExpired, null)
             runCatching { socket?.close() }
+        } else if (pendingKeepaliveCseq < 0 && keepaliveMs > 0 && status in 400..599) {
+            // A 4xx/5xx answer with no matching request while the session is live still proves the session or
+            // server state is broken — terminate per Q3#8 (no inline retry).
+            noteKeepaliveAnswer(status)
         }
     }
 
@@ -405,8 +406,6 @@ class RtspClient(
             authEstablished = true
         }
         firstRequestOfDialog.set(false)
-        System.err.println("[RtspDiag] EXCHANGE $method -> ${resp.status} stopping=${stopping.get()}")
-        System.err.println("[RtspDiag] EXCHANGE $method -> ${resp.status} stopping=${stopping.get()}")
         while (resp.status == 401 && !stopping.get()) {
             val www = resp.headers.entries
                 .filter { it.key.equals("www-authenticate", ignoreCase = true) }
@@ -431,12 +430,9 @@ class RtspClient(
                     }
                     staleRetriesLeft--
                 }
-                Log.w("DIAG_401 method=$method prevNonce=${previous?.let { "set" } ?: "none"} newNonceSame=${previous != null && best.nonce == previous.nonce} stale=${best.stale}")
                 challenge = best
                 useDigest = true
                 nc += 1
-                val authHeaderPreview = authHeader(method, uri)
-                System.err.println("[RtspDiag] AUTH_HDR set=${authHeaderPreview != null} len=${authHeaderPreview?.length ?: -1}")
             } else if (basicOnly) {
                 basicHeader = DigestAuth.basicAuthorization(username, password)
                     ?: run {
@@ -582,6 +578,7 @@ class RtspClient(
     private fun sendKeepalive(output: OutputStream): Boolean {
         if (stopping.get()) return false
         val seq = cseq.incrementAndGet()
+        pendingKeepaliveCseq = seq
         val msg = "$keepaliveMethod $baseUri RTSP/1.0\r\nCSeq: $seq\r\nSession: ${sessionId ?: ""}\r\n\r\n"
         return try {
             output.write(msg.toByteArray(Charsets.ISO_8859_1))
@@ -629,9 +626,8 @@ class RtspClient(
                 if (m >= 4 && bytes[m - 4] == 13.toByte() && bytes[m - 3] == 10.toByte() &&
                     bytes[m - 2] == 13.toByte() && bytes[m - 1] == 10.toByte()
                 ) {
-                    val text = String(bytes, Charsets.ISO_8859_1)
-                    val status = text.substringBefore("\r\n").substringAfter(' ').substringBefore(' ').toIntOrNull() ?: 0
-                    if (text.startsWith("RTSP/1.0")) noteKeepaliveAnswer(status)
+                    // Complete ASCII response in the quiet window — hand it to the same router the pump uses.
+                    handleControl(bytes)
                     if (terminalOnce.get()) return false
                     return true // answered ok — resume the normal pump
                 }
@@ -693,9 +689,6 @@ class RtspClient(
 private object Log {
     fun d(message: String) {}
 
-    fun w(message: String) {
-        // TEMP DIAGNOSTIC (13-02): surface diagnostics in the test JVM output.
-        System.err.println("[RtspDiag] $message")
-    }
+    fun w(message: String) {}
 }
 // END_BLOCK_LOGGING

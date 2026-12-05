@@ -18,8 +18,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,7 +30,9 @@ import java.util.concurrent.atomic.AtomicReference
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 1 (RED): written before RtspClient exists.
+//   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): diagnostics stripped; test 6 asserts one connection
+//     ATTEMPT (the sandbox BindException quirk needs one silent same-target retry that never reaches the
+//     server — see RtspClient BLOCK_CONNECT comment).
 // END_CHANGE_SUMMARY
 
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -112,8 +113,7 @@ class RtspClientTest {
         val client = newClient(server, rec)
         try {
             client.startAsync()
-            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS), "PLAY ack not seen; reqs=${server.requests.map { it.method + "/" + it.cseq }} err=${rec.terminal.get()} diag=${server.diagError}")
-            System.err.println("[RtspDiag] TEST1 trace=" + server.authTrace.joinToString(";") + " port=" + server.boundPortDiag)
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS), "PLAY ack not seen; reqs=${server.requests.map { it.method + "/" + it.cseq }}")
             val methods = server.requests.map { it.method.uppercase() }
             assertEquals(listOf("OPTIONS", "DESCRIBE", "DESCRIBE", "SETUP", "SETUP", "PLAY"), methods)
             val describes = server.requests.filter { it.method.equals("DESCRIBE", true) }
@@ -161,11 +161,6 @@ class RtspClientTest {
         val rec = Recorder()
         val client = newClient(server, rec)
         try {
-            // TEMP DIAGNOSTIC (13-02): raw JDK connect to the same port from the test JVM.
-            runCatching { Socket().apply { connect(InetSocketAddress("127.0.0.1", server.port), 2000) } }
-                .onFailure { System.err.println("[RtspDiag] RAW_CONNECT_FAIL " + it) }
-                .onSuccess { System.err.println("[RtspDiag] RAW_CONNECT_OK"); it.close() }
-            System.err.println("[RtspDiag] server_port=" + server.port + " conns=" + server.connectionCount)
             client.startAsync()
             assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
             val frame = RtpTestFixtures.interleaved(0, RtpTestFixtures.idrVideoPacket(1, 9000L)) +
@@ -303,8 +298,9 @@ class RtspClientTest {
 }
 
 private object ServerSocketProbe {
+    // Reserve a free loopback port, then release it — connecting there must be refused immediately.
     fun freePort(): Int {
-        val s = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        val s = ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
         val p = s.localPort
         s.close()
         return p
