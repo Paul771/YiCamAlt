@@ -18,16 +18,21 @@ import androidx.compose.ui.test.performTextInput
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.atomic.AtomicBoolean
 
-@RunWith(RobolectricTestRunner::class)
+// START_CHANGE_SUMMARY
+//   LAST_CHANGE: v0.1.1 - Runner fixed: RobolectricTestRunner was never on the
+//     androidTest classpath (robolectric is testImplementation only); instrumented
+//     runs used AndroidJUnit4. Compile of connectedDebugAndroidTest was broken since 8083399.
+// END_CHANGE_SUMMARY
+@RunWith(AndroidJUnit4::class)
 class LoginScreenTest {
 
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun `s4 submit button is shown and fields accept input`() {
+    fun s4_submit_button_is_shown_and_fields_accept_input() {
         var loggedIn = AtomicBoolean(false)
         composeRule.setContent {
             LoginScreen(onLoggedIn = { loggedIn.set(true) })
