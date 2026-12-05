@@ -1,9 +1,10 @@
 // FILE: TnpLinkFactory.kt
-// VERSION: 0.1.1
+// VERSION: 0.1.2
 // START_MODULE_CONTRACT
 //   PURPOSE: CameraLinkFactory for TNP cameras: credential checks, process-once runtime init, one session per camera.
 //   SCOPE: open(credentials, options) -> TnpCameraLink or a link that is already Failed with a typed refusal;
-//     per-process cam counter; registry keyed by deviceId, released by the link's onClosed.
+//     per-process cam counter; registry keyed by deviceId, released by the link's onClosed. FailedLink is the
+//     shared already-Failed refusal shape (also used by rtsp/RtspLinkFactory since plan 13-04).
 //   DEPENDS: M-P2P-NATIVE (PpppNative, PpppRuntime), M-STREAM-CORE (CameraLink port), M-P2P-CREDS
 //   LINKS: M-TNP-LINK, V-M-TNP-LINK
 //   ROLE: RUNTIME
@@ -38,7 +39,9 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.1 - Phase 2 review MED-7: an empty password with p2pEncrypt is refused as NO_CREDENTIALS (an
+//   LAST_CHANGE: v0.1.2 - GSD plan 13-04 Task 1: FailedLink visibility internal -> public so RtspLinkFactory
+//     reuses the exact refusal shape (no behavior change).
+//   PREVIOUS: v0.1.1 - Phase 2 review MED-7: an empty password with p2pEncrypt is refused as NO_CREDENTIALS (an
 //     empty HMAC key made SecretKeySpec throw on the connect thread). The registry entry is released by the link only
 //     after all of its threads exited (LOW-8).
 //   PREVIOUS: v0.1.0 - GSD plan 02-07: created. One session per camera; refusals are typed links, never exceptions.
@@ -106,8 +109,9 @@ class TnpLinkFactory @Inject constructor(
     }
 }
 
-// A link that never touches native code: its state is Failed(error) from the start.
-internal class FailedLink(override val deviceId: String, error: LinkError) : CameraLink {
+// A link that never touches native code: its state is Failed(error) from the start. Reused by RtspLinkFactory
+// (plan 13-04) for typed refusals — public so both transport factories share one refusal shape.
+class FailedLink(override val deviceId: String, error: LinkError) : CameraLink {
     private val _state = MutableStateFlow<LinkState>(LinkState.Failed(error))
     override val state: StateFlow<LinkState> = _state.asStateFlow()
 

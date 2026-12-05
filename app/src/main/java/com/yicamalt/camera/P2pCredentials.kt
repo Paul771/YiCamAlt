@@ -1,8 +1,10 @@
 // FILE: P2pCredentials.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: P2P transport type and per-camera credentials (in-memory / encrypted store only — SEC-04).
-//   SCOPE: TransportType enum, P2pCredentials value, TransportResolver: vendor rule — device_info DID shape, else cloud-uid case.
+//   SCOPE: TransportType enum (incl. RTSP for user-added sources), P2pCredentials value, TransportResolver: vendor
+//     rule — device_info DID shape, else cloud-uid case. RTSP is never produced by TransportResolver (it resolves
+//     cloud transports only); it enters through RtspCredentialsSource (plan 13-04).
 //   DEPENDS: none
 //   LINKS: M-P2P-CREDS, V-M-P2P-CREDS, M-CAMERA-LIST
 //   ROLE: TYPES
@@ -11,22 +13,25 @@
 package com.yicamalt.camera
 
 // START_MODULE_MAP
-//   TransportType - TNP | TUTK | LANGTAO | UNKNOWN; fromStorage(name) for the Room column and the encrypted store.
+//   TransportType - TNP | TUTK | LANGTAO | RTSP | UNKNOWN; fromStorage(name) for the Room column and the encrypted store.
 //   P2pCredentials - per-camera secrets (p2p id, password, InitString, License) with a flag-only toString().
 //   TransportResolver - decide(deviceInfoDid, cloudUid) -> Resolution(transport, p2pId, source); isTnpDid(id).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 02-01: vendor transport rule (02-RESEARCH.md Pattern 5). The device-list type/did no
+//   LAST_CHANGE: v0.3.0 - GSD plan 13-04 Task 1: TransportType gains RTSP (user-added RTSP sources, D-01/RTSP-02).
+//     fromStorage stays tolerant, so stored rows written before the member existed map unchanged; nothing in the
+//     cloud path ever resolves to RTSP (TransportResolver untouched).
+//   PREVIOUS: v0.2.0 - GSD plan 02-01: vendor transport rule (02-RESEARCH.md Pattern 5). The device-list type/did no
 //     longer decide transport; the type-vs-id disagreement flag is removed (it compared the display did with a TNP regex and meant nothing).
 //     transportVerified marks a decision backed by a device_info answer.
-//   PREVIOUS: v0.1.0 - GSD plan 01-12 (CAM-03, SEC-04): created.
+//   PREV_CHANGE: v0.1.0 - GSD plan 01-12 (CAM-03, SEC-04): created.
 //     INVARIANT: toString() never prints a secret. P2pCredentials must never be written to Room or to a log line;
 //     its only durable home is P2pCredentialStore.
 // END_CHANGE_SUMMARY
 
 enum class TransportType {
-    TNP, TUTK, LANGTAO, UNKNOWN;
+    TNP, TUTK, LANGTAO, RTSP, UNKNOWN;
 
     companion object {
         /** Tolerant inverse of [name]: null or an unknown name maps to [UNKNOWN]. */

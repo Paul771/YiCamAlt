@@ -214,5 +214,6 @@ private fun transportLabel(t: TransportType): String = when (t) {
     TransportType.TNP -> "TNP"
     TransportType.TUTK -> "TUTK"
     TransportType.LANGTAO -> "Langtao"
+    TransportType.RTSP -> "RTSP"
     TransportType.UNKNOWN -> "транспорт ?"
 }

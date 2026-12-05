@@ -1,5 +1,5 @@
 // FILE: CameraRegistry.kt
-// VERSION: 0.9.0
+// VERSION: 0.10.1
 // START_MODULE_CONTRACT
 //   PURPOSE: Fetch the user's Yi cameras from the probe-proven device-list source, keep an atomic Room cache of
 //     the secret-free fields, and report distinct outcomes (no cameras / rejected / unreachable / unauthorized).
@@ -51,7 +51,9 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.10.0 - GSD plan 11-02 (CTRL-03): propagate ptzSupported from DeviceRecord to CameraInfo, P2pCredentials, and CameraEntity.
+//   LAST_CHANGE: v0.10.1 - GSD plan 13-04 Task 1: class made `open` — RtspCredentialsSource binds the port and
+//     delegates cloud deviceIds here; JVM tests subclass it as a counting fake (T-13-13 regression proof).
+//   PREVIOUS: v0.10.0 - GSD plan 11-02 (CTRL-03): propagate ptzSupported from DeviceRecord to CameraInfo, P2pCredentials, and CameraEntity.
 //   PREVIOUS: v0.9.0 - GSD plan 05-02: EventCacheCleaner injected; every wipe (logout, start-up purge, no cameras)
 //     also wipes the alert cache, inside writeLock, under runCatching so a Room failure cannot block the credential wipe.
 //   PREV_CHANGE: v0.8.0 - Phase 2 review MED-4: refreshCredentials (one list refresh, errors swallowed and logged
@@ -98,7 +100,7 @@ interface CameraListPort {
 }
 
 @Singleton
-class CameraRegistry @Inject constructor(
+open class CameraRegistry @Inject constructor(
     private val api: YiCloudDeviceApi,
     private val cameraDao: CameraDao,
     private val session: SessionSource,
@@ -392,7 +394,7 @@ class CameraRegistry @Inject constructor(
     //   SIDE_EFFECTS: none
     //   LINKS: M-STREAM-CORE, M-P2P-CREDS
     // END_CONTRACT: credentialsFor
-    override fun credentialsFor(deviceId: String): P2pCredentials? = credentialStore.get(deviceId)
+    open override fun credentialsFor(deviceId: String): P2pCredentials? = credentialStore.get(deviceId)
 
     // START_CONTRACT: refreshCredentials
     //   PURPOSE: P2pCredentialsSource port: re-fetch the camera's P2P data (password included) from the cloud once.
@@ -402,7 +404,7 @@ class CameraRegistry @Inject constructor(
     //     with the outcome class name only
     //   LINKS: M-STREAM-CORE, M-P2P-CREDS, getCameraList
     // END_CONTRACT: refreshCredentials
-    override suspend fun refreshCredentials(deviceId: String): P2pCredentials? {
+    open override suspend fun refreshCredentials(deviceId: String): P2pCredentials? {
         // START_BLOCK_REFRESH_CREDENTIALS
         val result = try {
             getCameraList()
