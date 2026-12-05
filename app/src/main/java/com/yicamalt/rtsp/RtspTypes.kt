@@ -1,5 +1,5 @@
 // FILE: RtspTypes.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Shared error vocabulary and client configuration for the in-house RTSP protocol core (RTSP-02).
 //   SCOPE: sealed RtspError hierarchy (seven variants), BadUrlReason enum, RtspConfig defaults. No parsing or IO here.
@@ -19,10 +19,12 @@ package com.yicamalt.rtsp
 //     SessionExpired | Timeout (value-free toString each).
 //   BadUrlReason - MALFORMED | NON_RTSP_SCHEME | EMPTY_HOST.
 //   RtspConfig - connect/read timeouts + keepalive margin divisor (defaults per 13-RESEARCH Q3#8).
+//   ProbeErrorText - sealed form tokens: Unreachable | Unauthorized | BadUrl | UnsupportedCodec(name) | Timeout | Protocol.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-01 Task 1: created with the seven error variants fixed by the plan
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-04 Task 2: ProbeErrorText added (form-facing probe vocabulary).
+//   PREVIOUS: v0.1.0 - GSD plan 13-01 Task 1: created with the seven error variants fixed by the plan
 //     (orchestrator decision 2: v1 = H.264+AAC only, hence UnsupportedCodec covers H.265/MJPEG/aac-latm).
 // END_CHANGE_SUMMARY
 
@@ -72,3 +74,21 @@ data class RtspConfig(
     // Keepalive interval = session timeout / this divisor (RFC practice: <= timeout/2).
     val keepaliveMarginDivisor: Int = 2,
 )
+
+// START_CONTRACT: ProbeErrorText
+//   PURPOSE: Form-facing probe outcome tokens for the D-05 gate (plan 13-04 Task 2 acceptance: covers every
+//     RtspError variant incl. UnsupportedCodec with its codec name). Russian display strings live in the screen
+//     layer; this enum is the machine-readable vocabulary the VM exposes.
+//   INPUTS: n/a
+//   OUTPUTS: n/a
+//   SIDE_EFFECTS: none
+//   LINKS: ui/cameras/AddRtspSourceViewModel.rtspProbeErrorToText, rtsp/RtspProbe
+// END_CONTRACT: ProbeErrorText
+sealed interface ProbeErrorText {
+    data object Unreachable : ProbeErrorText
+    data object Unauthorized : ProbeErrorText
+    data object BadUrl : ProbeErrorText
+    data class UnsupportedCodec(val codecName: String) : ProbeErrorText
+    data object Timeout : ProbeErrorText
+    data object Protocol : ProbeErrorText
+}

@@ -51,6 +51,11 @@ object RtspConfigModule {
     @Singleton
     fun provideRtspConfig(): RtspConfig = RtspConfig()
 
+    /** The D-05 probe engine (plan 13-04 Task 2); provided here so its config seam stays single-sourced. */
+    @Provides
+    @Singleton
+    fun provideRtspProbe(config: RtspConfig): RtspProbe = RtspProbe(config)
+
     /** RtspSourcesRepository's io seam (default-arg constructor keeps JVM tests synchronous). */
     @Provides
     fun provideRtspIoDispatcher(): kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO

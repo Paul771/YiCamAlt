@@ -1,5 +1,5 @@
 // FILE: RtspClient.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Blocking RTSP/1.0 dialog engine over ONE TCP socket (OPTIONS -> DESCRIBE -> SETUP(video[,audio]) ->
 //     PLAY -> interleaved RTP pump -> TEARDOWN), digest/basic 401-replay via DigestAuth, session keepalive
@@ -49,7 +49,9 @@ import java.util.concurrent.atomic.AtomicReference
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): full handshake + framing + keepalive + teardown vs
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-04 Task 2: probeMode constructor flag — after the SETUP channel pair the
+//     dialog TEARDOWNs and terminates without PLAY/pump (the D-05 availability gate reuses this engine; RtspProbe).
+//   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): full handshake + framing + keepalive + teardown vs
 //     FakeRtspServer JVM suite. Keepalive answers arriving on the mixed stream are routed by CSeq through
 //     handleControl -> noteKeepaliveAnswer (any 4xx/5xx terminates, Q3#8); quiet-window re-send keeps liveness
 //     honest when the server stops answering.
@@ -76,6 +78,8 @@ class RtspClient(
     private val listener: RtspClientListener,
     private val cnonceHex: String = "0123456789abcdef",
     private val threadName: String = "rtsp-client-rx",
+    // Probe mode (plan 13-04 D-05 gate): stop after the SETUP channel pair resolves — no PLAY, no pump.
+    private val probeMode: Boolean = false,
 ) {
 
     companion object {
@@ -271,6 +275,15 @@ class RtspClient(
         }
         listener.onRtpChannelPair(videoPair, audioPair)
 
+        // Probe mode (D-05): the SETUP pair is the pass signal; end the dialog without PLAY/pump.
+        if (probeMode) {
+            runCatching { sendTeardown(s) }
+            runCatching { s.close() }
+            socket = null
+            publishTerminal(null, "probe-done")
+            return
+        }
+
         val dp = RtpDepacketizer(videoTrack, audioTrack, rtcpChannels)
         dp.onVideoAu = { au -> listener.onVideoAu(au) }
         dp.onAudioAu = { au -> listener.onAudioAu(au) }
@@ -278,7 +291,7 @@ class RtspClient(
         dp.onControl = { bytes -> handleControl(bytes) }
         depacketizer = dp
 
-        // PLAY -> Connected -> pump loop.
+        // PLAY -> Connected -> pump loop. (Probe mode returned above — never reaches here.)
         val play = exchange(input, output, "PLAY", baseUri, mapOf("Range" to "npt=0.000-")) ?: return
         if (!play.ok) {
             publishTerminal(RtspError.Protocol("play_${play.status}"), null)

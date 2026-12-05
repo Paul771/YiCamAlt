@@ -55,6 +55,9 @@ class InMemoryRtspCredentialStore : RtspCredentialStore {
     @Volatile
     private var byId: Map<String, String> = emptyMap()
 
+    /** Test visibility into stored keys (count/emptiness assertions; values stay readable only via getPassword). */
+    val storedIds: Set<String> get() = byId.keys.toSet()
+
     override fun putPassword(id: String, password: String?) {
         byId = if (password == null) byId - id else byId + (id to password)
     }
