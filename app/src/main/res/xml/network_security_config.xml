@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FILE: network_security_config.xml
+     ROLE: CONFIG
+     PURPOSE (D-14 / plan 13-04 Task 3): permit cleartext for user-added camera hosts globally. RTSP flows over
+       raw java.net.Socket which the platform policy does NOT gate (RESEARCH Q4) — this file is HTTP-stack
+       insurance for probe/future hosts; Yi cloud API calls stay on https and are not weakened by it. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

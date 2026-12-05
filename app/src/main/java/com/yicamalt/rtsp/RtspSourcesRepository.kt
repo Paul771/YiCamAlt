@@ -1,5 +1,5 @@
 // FILE: RtspSourcesRepository.kt
-// VERSION: 0.1.0
+// VERSION: 0.1.1
 // START_MODULE_CONTRACT
 //   PURPOSE: CRUD facade over the RTSP persistence pair — user-owned row in RtspSourceDatabase (separate file,
 //     never wiped by cloud code) + password in RtspCredentialStore (encrypted prefs yicamalt_rtsp). The single
@@ -33,7 +33,9 @@ import javax.inject.Singleton
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-03 Task 2: created. Ordering invariant: writes put the ROW first, then the
+//   LAST_CHANGE: v0.1.1 - GSD plan 13-04 Task 3: class/list/delete made `open` — CameraListViewModelTest injects
+//     a flow-double (JVM-only, no Room; DB survival stays proven by RtspPersistenceTest).
+//   PREVIOUS: v0.1.0 - GSD plan 13-03 Task 2: created. Ordering invariant: writes put the ROW first, then the
 //     SECRET ("atomically enough", secret last); delete removes the row then the secret. update password
 //     semantics: null = KEEP existing, "" = CLEAR (documented in the contract below).
 // END_CHANGE_SUMMARY
@@ -143,7 +145,7 @@ fun buildDisplayUrl(scheme: String, host: String, port: Int, path: String): Stri
 }
 
 @Singleton
-class RtspSourcesRepository @Inject constructor(
+open class RtspSourcesRepository @Inject constructor(
     private val dao: RtspSourceDao,
     private val store: RtspCredentialStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -152,11 +154,11 @@ class RtspSourcesRepository @Inject constructor(
     // START_CONTRACT: list
     //   PURPOSE: All RTSP sources as domain values, creation order (merged camera list keeps it).
     //   INPUTS: { none }
-    //   OUTPUTS: { Flow<List<RtspSource>> - reads the SECOND database only; survives every cloud wipe (D-09) }
+    //   OUTPUTS: { Flow<List<RtspSource>> - reads the SECOND database only; survives every cloud refresh (D-09) }
     //   SIDE_EFFECTS: none
     //   LINKS: M-UI-CAMERALIST (plan 13-04 merge)
     // END_CONTRACT: list
-    fun list(): Flow<List<RtspSource>> = dao.observeAll().map { rows -> rows.map(::toDomain) }
+    open fun list(): Flow<List<RtspSource>> = dao.observeAll().map { rows -> rows.map(::toDomain) }
 
     // START_CONTRACT: add
     //   PURPOSE: Persist one source: row first, then the secret (key_links ordering).
@@ -224,7 +226,7 @@ class RtspSourcesRepository @Inject constructor(
     //   SIDE_EFFECTS: one Room delete + one per-key prefs remove; count-only log
     //   LINKS: D-07
     // END_CONTRACT: delete
-    suspend fun delete(id: String) = withContext(io) {
+    open suspend fun delete(id: String) = withContext(io) {
         dao.deleteById(id)
         store.removePassword(id)
         Timber.d("[Rtsp][repo][BLOCK_DELETE_SOURCE] result=ok")
@@ -252,7 +254,7 @@ class RtspSourcesRepository @Inject constructor(
         const val DEVICE_ID_PREFIX = "rtsp:"
     }
 
-    internal fun toDomain(e: RtspSourceEntity) = RtspSource(
+    internal fun toDomain(e: RtspSourceEntity): RtspSource = RtspSource(
         id = e.id, name = e.name,
         url = buildDisplayUrl(e.scheme, e.host, e.port, e.path),
         scheme = e.scheme, host = e.host, port = e.port, path = e.path,

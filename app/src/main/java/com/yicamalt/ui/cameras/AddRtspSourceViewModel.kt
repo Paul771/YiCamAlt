@@ -199,21 +199,37 @@ class AddRtspSourceViewModel @Inject constructor(
 
     // START_CONTRACT: startEdit
     //   PURPOSE: Prefill the form for an existing source (long-press Изменить, D-07). Password starts BLANK =
-    //     keep-the-stored-secret semantics (repository contract).
+    //     keep-the-stored-secret semantics (repository contract). The USERNAME field is NOT prefilled — the
+    //     display URL carries no userinfo (D-03) and a blank field means "keep" at the repository boundary;
+    //     typing a value replaces it.
     //   INPUTS: { source: RtspSource }
     //   OUTPUTS: { Unit }
     //   SIDE_EFFECTS: state replaced; no store reads beyond the passed domain value
     //   LINKS: CameraListScreen edit entry
     // END_CONTRACT: startEdit
     fun startEdit(source: RtspSource) {
-        val parts = parseRtspUrl(source.url, fallbackUser = source.username)
+        val parts = parseRtspUrl(source.url)
         _state.value = AddRtspFormState(
             url = source.url,
-            username = source.username.orEmpty(),
+            username = "",
             password = "",
             name = source.name,
             parsed = parts,
             editId = source.id,
+        )
+    }
+
+    /** Screen-layer variant (only the merged row is known): same keep-semantics prefill. */
+    fun startEdit(id: String, url: String, name: String) {
+        startEdit(
+            RtspSource(
+                id = id, name = name, url = url, scheme = "rtsp", host = "", port = 554,
+                path = "/", username = null, createdAtMs = 0, updatedAtMs = 0,
+            ).let { src ->
+                // host/port/path come from parsing the display URL itself.
+                val p = parseRtspUrl(url)
+                if (p == null) src else src.copy(scheme = p.scheme, host = p.host, port = p.port, path = p.path)
+            },
         )
     }
 

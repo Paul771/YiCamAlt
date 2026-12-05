@@ -266,7 +266,8 @@ class AddRtspSourceViewModelTest {
         val st = vm.state.value
         assertEquals(existing.id, st.editId)
         assertEquals("rtsp://$SYNTH_HOST/old", st.url)
-        assertEquals("admin", st.username)
+        // Username starts blank too: the display URL carries no userinfo (D-03) and blank = keep at the store.
+        assertEquals("", st.username)
         assertEquals("", st.password, "password starts blank = keep")
         vm.save()
         advanceUntilIdle()

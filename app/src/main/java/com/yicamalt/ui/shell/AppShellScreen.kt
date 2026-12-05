@@ -1,5 +1,5 @@
 // FILE: AppShellScreen.kt
-// VERSION: 0.7.0
+// VERSION: 0.7.1
 // START_MODULE_CONTRACT
 //   PURPOSE: Top-level post-login shell: tab host (Cameras / Settings / Events) with session-aware header.
 //   SCOPE: renders active tab content; emits BLOCK_RENDER_SHELL / BLOCK_NAVIGATE_SCREEN markers.
@@ -62,7 +62,9 @@ import timber.log.Timber
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.7.0 - Phase 10-02 (GRID-01): added TopAppBar GridView button on Cameras tab, plain
+//   LAST_CHANGE: v0.7.1 - GSD plan 13-04 Task 3: RTSP rows ride the existing tap->LiveViewScreen path unchanged
+//     (routing proof lives in CameraListViewModelTest + RtspLinkFactoryTest); no shell state or markers changed.
+//   PREVIOUS: v0.7.0 - Phase 10-02 (GRID-01): added TopAppBar GridView button on Cameras tab, plain
 //     remember showGrid state (never rememberSaveable), and GridScreen -> LiveViewScreen handoff.
 //   PREV_CHANGE: v0.6.0 - Phase 09-03 (NOTF-05): show MiuiOnboardingDialog once on first post-login entry
 //     when !settingsVm.miuiOnboardingDone.
@@ -217,6 +219,8 @@ fun AppShellScreen(
                 ShellTab.Cameras -> com.yicamalt.ui.cameras.CameraListScreen(
                     onSessionExpired = onLogout,
                     onOpenCamera = { camera ->
+                        // RTSP rows open the SAME LiveViewScreen path — deviceId "rtsp:<id>" resolves through
+                        // RtspCredentialsSource (plan 13-04 Task 1); navigate marker unchanged (D-06).
                         Timber.d("[Shell][navigate][BLOCK_NAVIGATE_SCREEN] tab=live source=list")
                         liveArchiveMs = null
                         liveCamera = camera
