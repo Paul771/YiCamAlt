@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-02-PLAN.md
-last_updated: "2026-12-05T10:25:36.344Z"
+stopped_at: Completed 13-03-PLAN.md
+last_updated: "2026-12-05T10:56:08.862Z"
 last_activity: 2026-12-05
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 24
-  completed_plans: 20
+  completed_plans: 21
   percent: 71
 ---
 
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-12-05
 
-Progress: [████████░░] 83%
+Progress: [█████████░] 88%
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [████████░░] 83%
 | Phase 13 P01 | 1h 43m | 3 tasks | 7 files |
 | Phase 13 P02 | 40min | 2 tasks | 5 files |
 | Phase 13 P02 | 40min | 2 tasks | 5 files |
+| Phase 13 P03 | 21min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -101,6 +102,8 @@ MP4A-LATM audio = explicit UnsupportedCodec refusal; PCMU/unknown audio ignored 
 New FU-A start before previous AU marker abandons the pending AU (pendingResets), never emits truncated units
 Pending FU-A cap 1 MiB (T-13-01); SdpParser total via catch-all Failed guard (T-13-03)
 
+- [Phase 13]: Separate Room DB yicamalt_rtsp.db (no destructive fallback) + dedicated encrypted prefs yicamalt_rtsp isolate RTSP sources from every cloud-refresh replaceAll and the real logout wipe — proven by JVM tests running CameraRegistry.clearSignedOutData against the second DB. — Separate Room DB yicamalt_rtsp.db (no destructive fallback) + dedicated encrypted prefs yicamalt_rtsp isolate RTSP sources from every cloud-refresh replaceAll and the real logout wipe — proven by JVM tests running CameraRegistry.clearSignedOutData against the second DB.
+
 ### Pending Todos
 
 None yet.
@@ -124,8 +127,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T10:25:36.311Z
-Stopped at: Completed 13-02-PLAN.md
+Last session: 2026-12-05T10:56:08.841Z
+Stopped at: Completed 13-03-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

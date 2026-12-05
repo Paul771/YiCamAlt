@@ -38,9 +38,9 @@ Requirements for milestone v1.1. Each maps to roadmap phases (Phase 8+).
 
 ### RTSP sources (телефон / внешние камеры — Variant A)
 
-- [ ] **RTSP-01**: User can add an RTSP camera by URL and credentials; credentials are stored encrypted
+- [x] **RTSP-01**: User can add an RTSP camera by URL and credentials; credentials are stored encrypted
 - [x] **RTSP-02**: An RTSP camera appears in the camera list and opens live view through the same video pipeline as P2P cameras
-- [ ] **RTSP-03**: RTSP sources persist across cloud camera refreshes in a separate Room table (explicit non-destructive migration)
+- [x] **RTSP-03**: RTSP sources persist across cloud camera refreshes in a separate Room table (explicit non-destructive migration)
 - [ ] **RTSP-04**: An RTSP camera supports snapshots and grid tiles; unsupported capabilities refuse with a clear message
 
 ### Phone-as-camera (Variant B — optional phase)
@@ -110,9 +110,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CTRL-06 | Phase 11 | Pending |
 | TB-01 | Phase 12 | Pending |
 | TB-02 | Phase 12 | Pending |
-| RTSP-01 | Phase 13 | Pending |
+| RTSP-01 | Phase 13 | Complete |
 | RTSP-02 | Phase 13 | Complete |
-| RTSP-03 | Phase 13 | Pending |
+| RTSP-03 | Phase 13 | Complete |
 | RTSP-04 | Phase 13 | Pending |
 | PHCAM-01 | Phase 14 (optional) | Pending |
 

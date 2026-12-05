@@ -205,7 +205,7 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 13-03-PLAN.md — Persistence: separate DB `yicamalt_rtsp.db` v1 (no destructive fallback), per-key encrypted prefs `yicamalt_rtsp`, repository + schema export, logout/cloud-refresh survival tests (RTSP-01, RTSP-03)
+- [x] 13-03-PLAN.md — Persistence: separate DB `yicamalt_rtsp.db` v1 (no destructive fallback), per-key encrypted prefs `yicamalt_rtsp`, repository + schema export, logout/cloud-refresh survival tests (RTSP-01, RTSP-03)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
@@ -251,7 +251,7 @@ Plans:
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 13. RTSP-источники (вариант A) | v1.1 | 2/6 | In Progress|  |
+| 13. RTSP-источники (вариант A) | v1.1 | 3/6 | In Progress|  |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
 ## Coverage
