@@ -34,13 +34,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
-import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import retrofit2.Retrofit
 import java.io.File
@@ -54,8 +56,9 @@ import java.io.File
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-03 Task 2 RED: behaviors written ahead of RtspCredentialStore /
-//     RtspSourcesRepository; suite must fail to compile until GREEN lands.
+//   LAST_CHANGE: v0.1.0 - GSD plan 13-03 Task 2: created. JUnit4 (org.junit) + RobolectricTestRunner deliberately:
+//     the project's Jupiter engine has no Robolectric sandbox, Room/Context tests ride the vintage engine here —
+//     same shape as YiDatabaseTest. Manual Robolectric bridging from @BeforeEach was tried and abandoned.
 // END_CHANGE_SUMMARY
 
 /** Fresh in-memory RTSP database (the second DB file never shares state with YiDatabase). */
@@ -90,7 +93,8 @@ private class NoSessionForWipe : SessionSource {
 private const val SYNTH_HOST = "synth-cam.example.test"
 private const val SYNTH_PASS = "SynthPass1"
 
-@Config(application = Application::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [33])
 class RtspPersistenceTest {
 
     private lateinit var db: RtspSourceDatabase
@@ -99,15 +103,13 @@ class RtspPersistenceTest {
     private val recorder = TraceRecorder()
     private val redaction = RedactionScanner()
 
-    @BeforeEach
-    fun setUp() {
+    @Before fun setUp() {
         recorder.plant()
         db = buildRtspRoom()
         repo = RtspSourcesRepository(db.rtspSourceDao(), creds, Dispatchers.Unconfined)
     }
 
-    @AfterEach
-    fun tearDown() {
+    @After fun tearDown() {
         db.close()
         recorder.unplant()
     }
@@ -118,7 +120,7 @@ class RtspPersistenceTest {
         val src = repo.add(
             name = "Front Door", url = "rtsp://$SYNTH_HOST:554/live/ch0",
             username = "admin", password = SYNTH_PASS,
-        )
+        )!!
         val rows = db.rtspSourceDao().observeAll().first()
         assertEquals(1, rows.size)
         assertEquals(src.id, rows[0].id)
@@ -139,8 +141,8 @@ class RtspPersistenceTest {
         redaction.assertClean(recorder.bufferText(), extraLiterals = listOf(SYNTH_PASS))
         // deviceId convention consumed by plans 13-04/13-05.
         assertEquals("rtsp:${src.id}", src.deviceId)
-        // Display URL carries no userinfo (D-03).
-        assertEquals("rtsp://$SYNTH_HOST:554/live/ch0", src.url)
+        // Display URL carries no userinfo (D-03); the default port is normalized away.
+        assertEquals("rtsp://$SYNTH_HOST/live/ch0", src.url)
         // credentialsFor helper (source-of-truth merge in 13-05).
         val pair = repo.credentialsFor(src.deviceId)
         assertEquals(src.id, pair?.first?.id)
@@ -151,7 +153,7 @@ class RtspPersistenceTest {
     // START_BLOCK_S2_UPDATE_DELETE
     @Test
     fun `scenario_2 update rewrites entity and secret, delete removes both`() = runBlocking {
-        val src = repo.add(name = "Old", url = "rtsp://$SYNTH_HOST/old", username = null, password = SYNTH_PASS)
+        val src = repo.add(name = "Old", url = "rtsp://$SYNTH_HOST/old", username = null, password = SYNTH_PASS)!!
         val updated = repo.update(id = src.id, name = "New", url = "rtsp://$SYNTH_HOST/new", username = "u2", password = null)!!
         assertEquals("New", updated.name)
         assertEquals("rtsp://$SYNTH_HOST/new", updated.url)
@@ -169,7 +171,7 @@ class RtspPersistenceTest {
     // START_BLOCK_S3_REFRESH_SURVIVAL
     @Test
     fun `scenario_3 cloud refresh replaceAll of the shared p2p store cannot touch rtsp secrets`() = runBlocking {
-        val src = repo.add(name = "Yard", url = "rtsp://$SYNTH_HOST/yard", username = null, password = SYNTH_PASS)
+        val src = repo.add(name = "Yard", url = "rtsp://$SYNTH_HOST/yard", username = null, password = SYNTH_PASS)!!
         // The RESEARCH Q5 trap: every cloud refresh calls replaceAll on the P2P store (empty list clears it whole).
         val p2p = InMemoryP2pCredentialStore()
         p2p.replaceAll(listOf(P2pCredentials("yi-cam", "yi-cam", TransportType.TUTK, "x", null, null, false, false, false)))
@@ -181,14 +183,14 @@ class RtspPersistenceTest {
         assertEquals("yicamalt_rtsp", EncryptedRtspCredentialStore.PREFS_FILE)
         val source = readMainSource("RtspCredentialStore.kt")
         val putPath = source.substringAfter("override fun putPassword").substringBefore("override fun getPassword")
-        assertTrue(!putPath.contains(".clear()"), "putPassword path must not bulk-clear the prefs file")
+        assertTrue(!putPath.contains(".clear()")) // putPassword path must not bulk-clear the prefs file
     }
     // END_BLOCK_S3_REFRESH_SURVIVAL
 
     // START_BLOCK_S4_LOGOUT_SURVIVAL
     @Test
     fun `scenario_4 real CameraRegistry logout wipe leaves rtsp row and secrets untouched`() = runBlocking {
-        val src = repo.add(name = "Garage", url = "rtsp://$SYNTH_HOST/garage", username = "admin", password = SYNTH_PASS)
+        val src = repo.add(name = "Garage", url = "rtsp://$SYNTH_HOST/garage", username = "admin", password = SYNTH_PASS)!!
         // Real registry wired to fakes exactly like CameraRegistryModuleTest (MockWebServer unused here: the wipe
         // path needs no network).
         val api = Retrofit.Builder()
@@ -215,8 +217,8 @@ class RtspPersistenceTest {
     // START_BLOCK_S5_DUPLICATES
     @Test
     fun `scenario_5 identical urls may be added twice with distinct ids (D-08)`() = runBlocking {
-        val a = repo.add(name = "A", url = "rtsp://$SYNTH_HOST/same", username = null, password = null)
-        val b = repo.add(name = "B", url = "rtsp://$SYNTH_HOST/same", username = null, password = null)
+        val a = repo.add(name = "A", url = "rtsp://$SYNTH_HOST/same", username = null, password = null)!!
+        val b = repo.add(name = "B", url = "rtsp://$SYNTH_HOST/same", username = null, password = null)!!
         assertNotEquals(a.id, b.id)
         assertEquals(2, db.rtspSourceDao().observeAll().first().size)
         assertEquals(listOf(a.id, b.id), db.rtspSourceDao().observeAll().first().map { it.id })
