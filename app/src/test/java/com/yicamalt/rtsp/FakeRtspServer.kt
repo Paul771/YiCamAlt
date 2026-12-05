@@ -34,7 +34,6 @@ import java.util.concurrent.TimeUnit
 // END_CHANGE_SUMMARY
 
 enum class FakeScenario { NORMAL, NO_AUTH, SILENT_AFTER_PLAY, KEEPALIVE_454, DESCRIBE_404, DROP_MID_STREAM, STALE_ONCE }
-
 class RecordedRequest(
     val method: String,
     val uri: String,
@@ -61,6 +60,19 @@ class FakeRtspServer(
         const val NONCE_A = "SYNTHNONCEAAAA"
         const val NONCE_B = "SYNTHNONCEBBBB"
         const val CNONCE = "deadbeef"
+
+        // H.265-only SDP: SdpParser refuses with UnsupportedCodec (Task 2 error-mapping fixture).
+        val HEVC_SDP: String = listOf(
+            "v=0",
+            "o=- 0 0 IN IP4 127.0.0.1",
+            "s=SYNTH",
+            "c=IN IP4 0.0.0.0",
+            "t=0 0",
+            "a=control:*",
+            "m=video 0 RTP/AVP 96",
+            "a=rtpmap:96 H265/90000",
+            "a=control:trackID=0",
+        ).joinToString("\r\n") + "\r\n"
 
         val DEFAULT_SDP: String = listOf(
             "v=0",
@@ -95,6 +107,8 @@ class FakeRtspServer(
     @Volatile private var playDone = false
     @Volatile var connectionCount = 0
         private set
+    // True while the accept thread is parked inside server.accept() (see awaitIdleAcceptor).
+    private val acceptorParked = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile var lastPublicHeader: String? = null
         private set
 
@@ -109,7 +123,17 @@ class FakeRtspServer(
         t.start()
         // Ensure the acceptor is blocked in accept() before the first connect attempt — on this machine a
         // pending-backlog SYN can fail with BindException if accepted too early (probe: 4ms).
-        awaitConnection(2000)
+        awaitIdleAcceptor(2000)
+    }
+
+    // Test seam: block until the acceptor is parked in accept(). Used by tests that must observe connection #1
+    // ending before opening #2 (a pending-backlog SYN on this machine can otherwise fail spuriously).
+    fun awaitIdleAcceptor(ms: Long) {
+        val deadline = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < deadline) {
+            if (acceptorParked.get()) return
+            runCatching { Thread.sleep(5) }
+        }
     }
 
     fun awaitTeardown(ms: Long): Boolean = teardownLatch.await(ms, TimeUnit.MILLISECONDS)
@@ -124,11 +148,13 @@ class FakeRtspServer(
 
     private fun acceptLoop() {
         while (running) {
+            acceptorParked.set(true)
             val socket = try {
                 server.accept()
             } catch (e: Exception) {
                 return
             }
+            acceptorParked.set(false)
             connectionCount++
             connectionLatch.countDown()
             val t = Thread({ handle(socket) }, "fake-rtsp-conn").apply { isDaemon = true }

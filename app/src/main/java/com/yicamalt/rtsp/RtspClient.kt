@@ -41,8 +41,11 @@ import java.util.concurrent.atomic.AtomicReference
 // START_MODULE_MAP
 //   RtspClientListener - callback surface: onSdp / onConnected / onRtpChannelPair / onVideoAu / onAudioAu /
 //     onRtpPacket / onTerminal(error?, closedReason?) — exactly-once terminal.
-//   RtspClient - class: startAsync(), close(reason="user"), injectBytesForTest(), connectionAttemptsForTest().
+//   RtspClient - class: startAsync(), close(reason="user"), injectBytesForTest(), connectionAttemptsForTest(),
+//     rxThreadForTest().
 //   RtspClient.MAX_HEADER_BYTES - 64 KiB response-header accumulation cap (T-13-04).
+//   RtspClient.threadName - optional rx-thread name (default rtsp-client-rx; RtspCameraLink passes its own
+//     rtsp-<deviceId suffix>-rx so a session owns exactly one named thread).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
@@ -72,6 +75,7 @@ class RtspClient(
     private val config: RtspConfig = RtspConfig(),
     private val listener: RtspClientListener,
     private val cnonceHex: String = "0123456789abcdef",
+    private val threadName: String = "rtsp-client-rx",
 ) {
 
     companion object {
@@ -118,7 +122,7 @@ class RtspClient(
     // END_CONTRACT: startAsync
     fun startAsync() {
         if (!started.compareAndSet(false, true)) return
-        val t = Thread({ runGuarded() }, "rtsp-client-rx").apply { isDaemon = true }
+        val t = Thread({ runGuarded() }, threadName).apply { isDaemon = true }
         rxThread = t
         t.start()
     }
@@ -679,6 +683,9 @@ class RtspClient(
     }
 
     fun connectionAttemptsForTest(): Int = connectionAttempts.get()
+
+    // Test/integration seam: the dialog thread (named per the threadName parameter). Null before startAsync.
+    fun rxThreadForTest(): Thread? = rxThread
 
     override fun toString() = "RtspClient(port=$port, attempts=${connectionAttempts.get()})"
 }
