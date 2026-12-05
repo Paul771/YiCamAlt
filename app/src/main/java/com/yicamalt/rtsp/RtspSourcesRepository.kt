@@ -1,5 +1,5 @@
 // FILE: RtspSourcesRepository.kt
-// VERSION: 0.1.1
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: CRUD facade over the RTSP persistence pair — user-owned row in RtspSourceDatabase (separate file,
 //     never wiped by cloud code) + password in RtspCredentialStore (encrypted prefs yicamalt_rtsp). The single
@@ -14,6 +14,8 @@
 // END_MODULE_CONTRACT
 package com.yicamalt.rtsp
 
+import com.yicamalt.camera.CameraInfo
+import com.yicamalt.camera.TransportType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -30,10 +32,14 @@ import javax.inject.Singleton
 //   parseRtspUrl(url, fallbackUser, fallbackPass) - tolerant parser; null when unusable (BadUrl shape).
 //   buildDisplayUrl(scheme, host, port, path) - scheme://host[:port]path without userinfo (D-03).
 //   RtspSourcesRepository - list / add / update / delete / credentialsFor over dao + store.
+//   RtspSource.toCameraInfo() - shared UI mapping (13-05; camera list + grid merge through one truth).
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.1 - GSD plan 13-04 Task 3: class/list/delete made `open` — CameraListViewModelTest injects
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-05 Task 2: test-seam constructors (nullable dao/store fields + no-arg) so
+//     GridViewModelTest injects an open-class flow-double without Room/prefs (13-04 precedent); the real @Inject
+//     binding is unchanged. Shared RtspSource.toCameraInfo() mapper extracted here (grid + list reuse).
+//   PREVIOUS: v0.1.1 - GSD plan 13-04 Task 3: class/list/delete made `open` — CameraListViewModelTest injects
 //     a flow-double (JVM-only, no Room; DB survival stays proven by RtspPersistenceTest).
 //   PREVIOUS: v0.1.0 - GSD plan 13-03 Task 2: created. Ordering invariant: writes put the ROW first, then the
 //     SECRET ("atomically enough", secret last); delete removes the row then the secret. update password
@@ -144,12 +150,40 @@ fun buildDisplayUrl(scheme: String, host: String, port: Int, path: String): Stri
     return "$scheme://$host$portPart$path"
 }
 
+// START_CONTRACT: toCameraInfo
+//   PURPOSE: Shared domain -> UI mapping of one RTSP source (plan 13-05 Task 2 extraction; CameraListViewModel
+//     and GridViewModel both merge through this single truth).
+//   INPUTS: { src: RtspSource }
+//   OUTPUTS: { CameraInfo - deviceId "rtsp:<uuid>", model "RTSP", transport RTSP, online neutral true
+//     (unknown until stream — RTSP-OFFLINE-01 deferred), ptzSupported false (D-12) }
+//   SIDE_EFFECTS: none
+//   LINKS: M-CAMERA-LIST (CameraInfo), plan 13-04 merge, plan 13-05 grid merge
+// END_CONTRACT: toCameraInfo
+fun RtspSource.toCameraInfo(): CameraInfo = CameraInfo(
+    deviceId = deviceId, // "rtsp:<uuid>" — resolves via RtspCredentialsSource
+    name = name,
+    model = "RTSP",
+    // Unknown until the stream opens (no offline alerting this phase — deferred RTSP-OFFLINE-01); neutral.
+    online = true,
+    streamUrl = url, // display URL without userinfo (D-03)
+    transport = TransportType.RTSP,
+    ptzSupported = false,
+)
+
 @Singleton
 open class RtspSourcesRepository @Inject constructor(
-    private val dao: RtspSourceDao,
-    private val store: RtspCredentialStore,
+    private val dao: RtspSourceDao?,
+    private val store: RtspCredentialStore?,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+
+    // Test-seam constructors (13-05 GridViewModelTest precedent — open-class flow-double without Room/prefs):
+    // the real bindings always go through the two-arg @Inject constructor above.
+    internal constructor(dao: RtspSourceDao, store: RtspCredentialStore) : this(dao as RtspSourceDao?, store, Dispatchers.IO)
+    internal constructor() : this(null, null, Dispatchers.IO)
+
+    private fun requireDao(): RtspSourceDao = checkNotNull(dao) { "RtspSourceDao not bound" }
+    private fun requireStore(): RtspCredentialStore = checkNotNull(store) { "RtspCredentialStore not bound" }
 
     // START_CONTRACT: list
     //   PURPOSE: All RTSP sources as domain values, creation order (merged camera list keeps it).
@@ -158,7 +192,7 @@ open class RtspSourcesRepository @Inject constructor(
     //   SIDE_EFFECTS: none
     //   LINKS: M-UI-CAMERALIST (plan 13-04 merge)
     // END_CONTRACT: list
-    open fun list(): Flow<List<RtspSource>> = dao.observeAll().map { rows -> rows.map(::toDomain) }
+    open fun list(): Flow<List<RtspSource>> = requireDao().observeAll().map { rows -> rows.map(::toDomain) }
 
     // START_CONTRACT: add
     //   PURPOSE: Persist one source: row first, then the secret (key_links ordering).
@@ -176,14 +210,14 @@ open class RtspSourcesRepository @Inject constructor(
         return withContext(io) {
             val now = System.currentTimeMillis()
             val id = UUID.randomUUID().toString()
-            dao.insert(
+            requireDao().insert(
                 RtspSourceEntity(
                     id = id, name = name, scheme = parts.scheme, host = parts.host, port = parts.port,
                     path = parts.path.ifEmpty { "/" }, username = parts.username,
                     createdAtMs = now, updatedAtMs = now,
                 ),
             )
-            store.putPassword(id, parts.password)
+            requireStore().putPassword(id, parts.password)
             Timber.d("[Rtsp][repo][BLOCK_ADD_SOURCE] result=ok scheme=${parts.scheme} port=${parts.port}")
             RtspSource(
                 id = id, name = name, url = buildDisplayUrl(parts.scheme, parts.host, parts.port, parts.path.ifEmpty { "/" }),
@@ -205,15 +239,15 @@ open class RtspSourcesRepository @Inject constructor(
     suspend fun update(id: String, name: String, url: String, username: String?, password: String?): RtspSource? {
         val parts = parseRtspUrl(url, username, password?.takeIf { it.isNotEmpty() }) ?: return null
         return withContext(io) {
-            val existing = dao.getById(id) ?: return@withContext null
+            val existing = requireDao().getById(id) ?: return@withContext null
             val updated = existing.copy(
                 name = name, scheme = parts.scheme, host = parts.host, port = parts.port,
                 path = parts.path.ifEmpty { "/" }, username = parts.username,
                 updatedAtMs = System.currentTimeMillis(),
             )
-            dao.update(updated)
+            requireDao().update(updated)
             // Secret LAST; null means keep, "" means clear (putPassword(null) removes the key).
-            if (password != null) store.putPassword(id, password.ifEmpty { null })
+            if (password != null) requireStore().putPassword(id, password.ifEmpty { null })
             Timber.d("[Rtsp][repo][BLOCK_UPDATE_SOURCE] result=ok changedHost=${existing.host != parts.host}")
             toDomain(updated)
         }
@@ -227,8 +261,8 @@ open class RtspSourcesRepository @Inject constructor(
     //   LINKS: D-07
     // END_CONTRACT: delete
     open suspend fun delete(id: String) = withContext(io) {
-        dao.deleteById(id)
-        store.removePassword(id)
+        requireDao().deleteById(id)
+        requireStore().removePassword(id)
         Timber.d("[Rtsp][repo][BLOCK_DELETE_SOURCE] result=ok")
     }
 
@@ -245,8 +279,8 @@ open class RtspSourcesRepository @Inject constructor(
         if (!deviceId.startsWith(DEVICE_ID_PREFIX)) return null
         val id = deviceId.removePrefix(DEVICE_ID_PREFIX)
         return withContext(io) {
-            val row = dao.getById(id) ?: return@withContext null
-            toDomain(row) to store.getPassword(id)
+            val row = requireDao().getById(id) ?: return@withContext null
+            toDomain(row) to requireStore().getPassword(id)
         }
     }
 

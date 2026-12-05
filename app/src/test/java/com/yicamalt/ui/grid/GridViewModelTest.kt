@@ -33,6 +33,10 @@ import com.yicamalt.media.CodecCapsSource
 import com.yicamalt.media.DecoderStatus
 import com.yicamalt.media.DeviceCapsProbe
 import com.yicamalt.media.VideoSize
+import com.yicamalt.rtsp.RtspSource
+import com.yicamalt.rtsp.RtspSourcesRepository
+import com.yicamalt.rtsp.buildDisplayUrl
+import com.yicamalt.rtsp.parseRtspUrl
 import com.yicamalt.stream.AacConfig
 import com.yicamalt.stream.DecodableFrame
 import com.yicamalt.stream.LinkInfo
@@ -47,6 +51,7 @@ import com.yicamalt.ui.live.LiveVideoOutput
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -77,7 +82,10 @@ import org.robolectric.annotation.Config
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 10-02 Task 2: created DEBT-02 Robolectric JVM test suite for GridViewModel.
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-05 Task 2: START_BLOCK_RTSP_GRID_TESTS — merged cloud+rtsp camera source
+//     (cloud-first ordering, rtsp:<id> deviceIds) and the logged-out RTSP-only grid case (D-09). The VM now takes
+//     a third constructor param (RtspSourcesRepository); tests inject an open-class flow-double (13-04 precedent).
+//   PREVIOUS: v0.1.0 - GSD plan 10-02 Task 2: created DEBT-02 Robolectric JVM test suite for GridViewModel.
 // END_CHANGE_SUMMARY
 
 private class FakeVmVideoOutput : LiveVideoOutput {
@@ -197,7 +205,7 @@ class GridViewModelTest {
             override fun maxHardwareInstances(mime: String): Int = maxHardwareInstances
         })
         val coordinator = GridCoordinator(creds, factory, network, probe, env)
-        return GridViewModel(coordinator, FakeCameraListPort(cameras)).also { activeVm = it }
+        return GridViewModel(coordinator, FakeCameraListPort(cameras), FakeRtspSourcesFlow(emptyList())).also { activeVm = it }
     }
 
     @Test
@@ -317,4 +325,69 @@ class GridViewModelTest {
             extraLiterals = LIVE_SECRETS + camIds,
         )
     }
+
+    // START_BLOCK_RTSP_GRID_TESTS
+    // Plan 13-05 Task 2 (RTSP-04/D-09): grid tiles include RTSP cameras — cloud rows first, then local rtsp
+    // rows from the second DB; an empty/failed cloud half still opens RTSP-only tiles. Synthetic ids only.
+    private val rtspIds = listOf("rtsp:synth-grid-0001", "rtsp:synth-grid-0002")
+    private val rtspRows = listOf(rtspRow("synth-grid-0001", "Rtsp 0"), rtspRow("synth-grid-0002", "Rtsp 1"))
+    private val rtspCameras = rtspRows.map {
+        CameraInfo(
+            deviceId = it.deviceId, name = it.name, model = "RTSP", online = true,
+            streamUrl = it.url, transport = TransportType.RTSP,
+        )
+    }
+
+    @Test
+    fun `openGrid merges cloud cameras first then rtsp rows`() {
+        val vm = createRtspViewModel(cloud = cameras.take(2), rtsp = rtspRows)
+
+        vm.openGrid()
+        scheduler.runCurrent()
+
+        assertEquals(4, factory.opens)
+        assertEquals(listOf(camIds[0], camIds[1], rtspIds[0], rtspIds[1]), factory.links.map { it.deviceId })
+        assertEquals(4, vm.ui.value.tiles.size)
+        // RTSP tiles carry the merged names through the snapshot.
+        assertTrue(vm.ui.value.tiles.any { it.title == "Rtsp 0" })
+    }
+
+    @Test
+    fun `logged-out cloud list still opens rtsp-only tiles`() {
+        val vm = createRtspViewModel(cloud = emptyList(), rtsp = rtspRows)
+
+        vm.openGrid()
+        scheduler.runCurrent()
+
+        assertEquals(2, factory.opens)
+        assertEquals(rtspIds, factory.links.map { it.deviceId })
+        assertEquals(2, vm.ui.value.tiles.size)
+        assertFalse(vm.ui.value.loading)
+    }
+
+    private fun createRtspViewModel(cloud: List<CameraInfo>, rtsp: List<RtspSource>): GridViewModel {
+        val probe = DeviceCapsProbe(object : CodecCapsSource {
+            override fun maxHardwareInstances(mime: String): Int = 4
+        })
+        val coordinator = GridCoordinator(creds, factory, network, probe, env)
+        return GridViewModel(coordinator, FakeCameraListPort(cloud), FakeRtspSourcesFlow(rtsp)).also { activeVm = it }
+    }
+
+    /** Minimal open-class double of RtspSourcesRepository (13-04 precedent: JVM-only flow, no Room boot). */
+    private class FakeRtspSourcesFlow(private val rows: List<RtspSource>) : RtspSourcesRepository() {
+        override fun list(): Flow<List<RtspSource>> = MutableStateFlow(rows)
+    }
+
+    // rtsp.invalid is a reserved SYNTH domain (never resolvable; RedactionScanner-safe like 13-04's fixtures).
+    private fun rtspRow(id: String, name: String): RtspSource {
+        val parts = requireNotNull(parseRtspUrl("rtsp://synth.rtsp.invalid/live"))
+        return RtspSource(
+            id = id,
+            name = name,
+            url = buildDisplayUrl(parts.scheme, parts.host, parts.port, parts.path),
+            scheme = parts.scheme, host = parts.host, port = parts.port, path = parts.path,
+            username = null, createdAtMs = 0, updatedAtMs = 0,
+        )
+    }
+    // END_BLOCK_RTSP_GRID_TESTS
 }

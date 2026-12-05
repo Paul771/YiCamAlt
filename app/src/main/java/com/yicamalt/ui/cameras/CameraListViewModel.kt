@@ -23,6 +23,7 @@ import com.yicamalt.camera.CameraListPort
 import com.yicamalt.camera.TransportType
 import com.yicamalt.rtsp.RtspSource
 import com.yicamalt.rtsp.RtspSourcesRepository
+import com.yicamalt.rtsp.toCameraInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -94,7 +95,7 @@ class CameraListViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             rtspRepo.list().collect { rows ->
-                rtspRows = rows.map(::toCameraInfo)
+                rtspRows = rows.map { it.toCameraInfo() } // shared mapper (13-05) in rtsp/RtspSourcesRepository
                 // Re-render immediately: adding/removing an RTSP source updates the list without a cloud refresh.
                 _state.value = merge(_state.value)
             }
@@ -159,17 +160,6 @@ class CameraListViewModel @Inject constructor(
 
     private fun cloudOnly(cameras: List<CameraInfo>): List<CameraInfo> =
         cameras.filterNot { it.transport == TransportType.RTSP }
-
-    private fun toCameraInfo(src: RtspSource) = CameraInfo(
-        deviceId = src.deviceId, // "rtsp:<uuid>" — resolves via RtspCredentialsSource (Task 1)
-        name = src.name,
-        model = "RTSP",
-        // Unknown until the stream opens (no offline alerting this phase — deferred RTSP-OFFLINE-01); neutral.
-        online = true,
-        streamUrl = src.url, // display URL without userinfo (D-03)
-        transport = TransportType.RTSP,
-        ptzSupported = false,
-    )
     // END_BLOCK_MERGE_RTSP
 
     private suspend fun fetchFromNetwork() {

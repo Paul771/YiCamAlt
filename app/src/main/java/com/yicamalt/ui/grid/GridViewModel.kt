@@ -1,11 +1,13 @@
 // FILE: GridViewModel.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: ViewModel projecting GridCoordinator + DeviceCapsProbe state into value-free GridUiState for the 2x2 GridScreen.
-//   SCOPE: openGrid, closeGrid, toggleAudio, retryTile, attachSurface, detachSurface, onStart, onStop, onTileTap
-//     (with link drain via prepareHandoff); emits BLOCK_OPEN_GRID / BLOCK_HANDOFF_TAP markers.
+//   SCOPE: openGrid (cloud cache merged with local RTSP rows, cloud-first — 13-05), closeGrid, toggleAudio, retryTile,
+//     attachSurface, detachSurface, onStart, onStop, onTileTap (with link drain via prepareHandoff); emits
+//     BLOCK_OPEN_GRID / BLOCK_HANDOFF_TAP markers.
 //   DEPENDS: M-GRID-COORD (GridCoordinator, GridSlotSnapshot, GridTileSlotState), M-GRID-CAPS (GridCaps),
-//     M-CAMERA-LIST (CameraListPort, CameraInfo), M-UI-LIVEVIEW (LiveBadge, badgeFor)
+//     M-CAMERA-LIST (CameraListPort, CameraInfo), M-RTSP-SOURCES (RtspSourcesRepository, toCameraInfo),
+//     M-UI-LIVEVIEW (LiveBadge, badgeFor)
 //   LINKS: M-UI-GRID, V-M-UI-GRID, M-GRID-COORD
 //   ROLE: RUNTIME
 //   MAP_MODE: EXPORTS
@@ -22,6 +24,8 @@ import com.yicamalt.grid.GridSlotSnapshot
 import com.yicamalt.grid.GridTileSlotState
 import com.yicamalt.media.DecoderStatus
 import com.yicamalt.media.GridCaps
+import com.yicamalt.rtsp.RtspSourcesRepository
+import com.yicamalt.rtsp.toCameraInfo
 import com.yicamalt.ui.live.BadgeTone
 import com.yicamalt.ui.live.LiveBadge
 import com.yicamalt.ui.live.badgeFor
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -42,7 +47,11 @@ import javax.inject.Inject
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 10-02 Task 1: created GridViewModel over GridCoordinator & CameraListPort.
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-05 Task 2 (RTSP-04/D-09): openGrid merges cameraListPort.cachedCameras()
+//     with rtspRepo.list().first().map { toCameraInfo() } (cloud-first; explicit override list bypasses the merge);
+//     a failing rtsp read degrades to cloud-only tiles. GridCoordinator unchanged — deviceId "rtsp:<id>" resolves
+//     through the rebound P2pCredentialsSource port.
+//   PREVIOUS: v0.1.0 - GSD plan 10-02 Task 1: created GridViewModel over GridCoordinator & CameraListPort.
 // END_CHANGE_SUMMARY
 
 data class GridTileUi(
@@ -72,6 +81,8 @@ data class GridUiState(
 class GridViewModel @Inject constructor(
     private val coordinator: GridCoordinator,
     private val cameraListPort: CameraListPort,
+    // Plan 13-05 (RTSP-04/D-09): local RTSP rows from the second DB — usable without any cloud session.
+    private val rtspRepo: RtspSourcesRepository,
 ) : ViewModel() {
 
     private val totalCameraCount = MutableStateFlow(0)
@@ -98,19 +109,21 @@ class GridViewModel @Inject constructor(
     )
 
     // START_CONTRACT: openGrid
-    //   PURPOSE: Load cached cameras (or explicit list) and open up to caps.maxTiles concurrent grid sessions.
+    //   PURPOSE: Load cached cameras merged with local RTSP rows (cloud-first, 13-05) — or an explicit list —
+    //     and open up to caps.maxTiles concurrent grid sessions.
     //   INPUTS: { explicitCameras: List<CameraInfo>? - optional override list for tests or callers }
     //   OUTPUTS: { Unit }
-    //   SIDE_EFFECTS: updates loading/totalCameraCount, calls coordinator.open(cameras, viewModelScope)
-    //   LINKS: M-UI-GRID, M-GRID-COORD, M-CAMERA-LIST
+    //   SIDE_EFFECTS: updates loading/totalCameraCount, one rtspRepo.list() first read, calls
+    //     coordinator.open(cameras, viewModelScope)
+    //   LINKS: M-UI-GRID, M-GRID-COORD, M-CAMERA-LIST, M-RTSP-SOURCES
     // END_CONTRACT: openGrid
     fun openGrid(explicitCameras: List<CameraInfo>? = null) {
         // START_BLOCK_OPEN_GRID
         viewModelScope.launch {
             loading.value = true
             try {
-                val cameras = (explicitCameras ?: cameraListPort.cachedCameras())
-                    .distinctBy { it.deviceId }
+                val base = explicitCameras ?: cameraListPort.cachedCameras() + rtspRows()
+                val cameras = base.distinctBy { it.deviceId }
                 totalCameraCount.value = cameras.size
                 Timber.d("[Grid][vm][BLOCK_OPEN_GRID] cameras=%d", cameras.size)
                 if (cameras.isNotEmpty()) {
@@ -124,6 +137,13 @@ class GridViewModel @Inject constructor(
         }
         // END_BLOCK_OPEN_GRID
     }
+
+    // START_BLOCK_RTSP_MERGE
+    // Local second-DB rows mapped through the shared RtspSource.toCameraInfo() (same shape as the camera list).
+    // Failures never block the cloud half — an unreadable rtsp store degrades to cloud-only tiles.
+    private suspend fun rtspRows(): List<CameraInfo> =
+        runCatching { rtspRepo.list().first().map { it.toCameraInfo() } }.getOrDefault(emptyList())
+    // END_BLOCK_RTSP_MERGE
 
     fun toggleAudio(slotIndex: Int) {
         coordinator.toggleAudio(slotIndex)
