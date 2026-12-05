@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-01-PLAN.md
-last_updated: "2026-12-04T19:54:49.546Z"
-last_activity: 2026-12-04
+stopped_at: Completed 13-02-PLAN.md
+last_updated: "2026-12-05T10:25:36.344Z"
+last_activity: 2026-12-05
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 24
-  completed_plans: 19
+  completed_plans: 20
   percent: 71
 ---
 
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Ready to execute
-Last activity: 2026-12-04
+Last activity: 2026-12-05
 
-Progress: [████████░░] 79%
+Progress: [████████░░] 83%
 
 ## Performance Metrics
 
@@ -62,6 +62,8 @@ Progress: [████████░░] 79%
 | Phase 08 P04 | 9 min | 2 tasks | 1 file |
 | Phase 11 P01 | 5 min | 3 tasks | 3 files |
 | Phase 13 P01 | 1h 43m | 3 tasks | 7 files |
+| Phase 13 P02 | 40min | 2 tasks | 5 files |
+| Phase 13 P02 | 40min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -92,6 +94,8 @@ Recent decisions affecting current work:
 - [Phase 08]: D-08 saved chip вместо platform Toast (на API 30+ Toast ненадёжно тапается): one-shot clickable Overlay-чип «Запись сохранена» в badge overlay + auto-hide ~4 с; тап = ACTION_VIEW + setDataAndType(uri, video/mp4) + FLAG_GRANT_READ_URI_PERMISSION; uri никогда не логируется (T-8-08)
 - [Phase 08]: REC кнопка в ряду оверлея между archive-кнопками и snapshot (sound / quality / REC / snapshot / fullscreen, D-06); ориентационных ворот кроме существующей видимости ряда нет; idle FiberManualRecord = белый, active StopCircle = RecAccent (0xFFFF5252)
 - [Phase 13]: Digest uri= uses the request URI (RFC 7616 Q2#2 camera convention); DigestAuth stays stateless, RtspClient owns nc/nonce bookkeeping
+- [Phase 13]: Keepalive answers on the mixed stream routed by CSeq through handleControl→noteKeepaliveAnswer; unmatched async 4xx/5xx while live also terminate (Q3#8 conservative)
+- [Phase 13]: RtspCameraLink emits constant useCount=0 units with width/height=0 (decoder sizes from csd); transportType injected until plan 13-03 adds TransportType.RTSP
 
 MP4A-LATM audio = explicit UnsupportedCodec refusal; PCMU/unknown audio ignored (silent live keeps working)
 New FU-A start before previous AU marker abandons the pending AU (pendingResets), never emits truncated units
@@ -120,8 +124,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-04T19:54:44.004Z
-Stopped at: Completed 13-01-PLAN.md
+Last session: 2026-12-05T10:25:36.311Z
+Stopped at: Completed 13-02-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

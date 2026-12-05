@@ -201,7 +201,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 13-02-PLAN.md — Tracer slice completion: `RtspClient` (OPTIONS/DESCRIBE/SETUP/PLAY/TEARDOWN, digest replay, keepalive/454) vs loopback `FakeRtspServer` + `RtspCameraLink` with Q6 error mapping, constant generation (RTSP-02)
+- [x] 13-02-PLAN.md — Tracer slice completion: `RtspClient` (OPTIONS/DESCRIBE/SETUP/PLAY/TEARDOWN, digest replay, keepalive/454) vs loopback `FakeRtspServer` + `RtspCameraLink` with Q6 error mapping, constant generation (RTSP-02)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
@@ -251,7 +251,7 @@ Plans:
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 13. RTSP-источники (вариант A) | v1.1 | 1/6 | In Progress|  |
+| 13. RTSP-источники (вариант A) | v1.1 | 2/6 | In Progress|  |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
 ## Coverage
