@@ -222,9 +222,10 @@ class RtpDepacketizerTest {
             ((adts[5].toInt() and 0xF8) shr 3)
         assertEquals(19, frameLength)
         assertEquals(0L, d.stats().dropped, "no drops on a well-formed sl=16 packet — ${d.stats()}")
-        // Two AU headers in the 48-bit region: sizes 8 and 12 each packed as size<<3 | index(3 bits).
-        val h1 = (8 shl 3) // 19 bits: [size 16][index 3]
-        val h2 = (12 shl 3)
+        // Two AU headers in the 48-bit region: sizes 8 and 12, each 19-bit value (size<<3 | index)
+        // LEFT-ALIGNED into its 24-bit header slot — same encoding as RtpTestFixtures.aacHbrRaw.
+        val h1 = ((8 shl 3) or 0) shl 5
+        val h2 = ((12 shl 3) or 0) shl 5
         val hdr = byteArrayOf(0x00, 0x30.toByte()) + // AU-headers-length = 48 bits
             byteArrayOf((h1 shr 16).toByte(), (h1 shr 8).toByte(), h1.toByte()) +
             byteArrayOf((h2 shr 16).toByte(), (h2 shr 8).toByte(), h2.toByte())
@@ -486,7 +487,8 @@ class RtpDepacketizerTest {
         d4.feed(interleaved(0, rtp(96, 2, 900L, false, byteArrayOf(0x41.toByte(), 7)))) // mid-chain ts change
         d4.feed(interleaved(0, rtp(96, 3, 900L, true, byteArrayOf(0x41.toByte(), 8))))
         assertEquals(1, v4.size, "incomplete chain must NOT emit; only the following complete AU does")
-        assertEquals(listOf(1), v4[0].nalTypes.toList())
+        // The successor group accumulates its two same-ts packets ([1,1]); the abandoned FU-A fragment stays out.
+        assertEquals(listOf(1, 1), v4[0].nalTypes.toList())
         assertEquals(1L, d4.stats().pendingResets, "abandoned incomplete chain counts — ${d4.stats()}")
     }
     // END_BLOCK_FUZZ_CHUNK_BOUNDARY

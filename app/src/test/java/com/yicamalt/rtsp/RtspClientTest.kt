@@ -1,5 +1,5 @@
 // FILE: RtspClientTest.kt
-// VERSION: 0.1.0
+// VERSION: 0.4.0
 // START_MODULE_CONTRACT
 //   PURPOSE: JVM handshake tests for RtspClient against the loopback FakeRtspServer (plan 13-02 Task 1, RTSP-02).
 //   SCOPE: digest 401-replay with CSeq increment, anonymous flow, $-framing across adversarial chunk splits,
@@ -29,12 +29,17 @@ import java.util.concurrent.atomic.AtomicReference
 
 // START_MODULE_MAP
 //   RtspClientTest - seven behavior tests + 13-07 GAP-1 matrix (START_BLOCK_GAP1_MATRIX): lab-shape pins,
-//     NO_MARKER starvation pin, audio-ch1 routing pin + ch2 control, SPLIT_ANSWER keepalive diagnostic;
-//     RecordingListener local sink for client callbacks; labServer/awaitUntil helpers.
+//     NO_MARKER starvation pin, audio-ch1 channel-authority pin (re-pinned 13-08) + ch2 control, SPLIT_ANSWER
+//     keepalive diagnostic; RecordingListener local sink for client callbacks; labServer/awaitUntil helpers.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.3.0 - GSD plan 13-07 Task 2: calibrated RED/GREEN repro matrix over the real socket pump
+//   LAST_CHANGE: v0.4.0 - GSD plan 13-08 Task 2 (channel-policy re-pin, PRE-DECIDED per RESEARCH Q3#2): the
+//     audio-ch1 matrix pin now asserts CHANNEL AUTHORITY — frames on a SETUP-declared RTCP channel drop+count
+//     (no AudioAu, video emission uncorrupted) instead of demanding delivery; the quirky-lab case is fixed at
+//     its source in .rtsp-lab (13-09 Task 1), the correct-channel counterpart (`audio on the negotiated
+//     channel 2`) covers real delivery and went GREEN via the depacketizeAac sl=16 fix + fixture alignment.
+//   PREVIOUS: v0.3.0 - GSD plan 13-07 Task 2: calibrated RED/GREEN repro matrix over the real socket pump
 //     (starvation pin, regression pins, device-paradox diagnostics — counter-signature evidence in messages).
 //   PREVIOUS: v0.2.0 - GSD plan 13-07 Task 1: deterministic coalescing pin proving the LAB pump batches
 //     deliver MULTIPLE complete $-frames inside one 8192-byte socket read (device-parity chunking).
@@ -110,6 +115,14 @@ class RtspClientTest {
             config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000),
             listener = recorder.listener(),
         )
+
+    // Test seam (plan 13-08 Task 2): expose the client's live RtpDepacketizer so a channel-authority pin can
+    // read DepacketizerStats.rtcpDropped without touching production behavior. Null before PLAY wires dp up.
+    private fun depacketizerForTest(client: RtspClient): RtpDepacketizer? {
+        val f = RtspClient::class.java.getDeclaredField("depacketizer")
+        f.isAccessible = true
+        return f.get(client) as? RtpDepacketizer
+    }
 
     // Test 1: digest 401 on DESCRIBE -> same request repeated with Authorization and incremented CSeq;
     // SETUP(video+audio) and PLAY then proceed with credentials on every request.
@@ -512,8 +525,13 @@ class RtspClientTest {
     // [RED expected — channel-routing arm] The lab writes audio on interleaved channel 1 unconditionally while
     // SETUP negotiated pairs make 1 the video RTCP channel: dispatchRtp drops ch1 BEFORE pt routing, so
     // AudioAu never fires. Reproduces half the device paradox (audio loss class).
+    // RE-PINNED by plan 13-08 Task 2 per the PRE-DECIDED channel-authority policy (RESEARCH Q3#2): a client
+    // that trusts its SETUP-derived rtcpChannels MUST drop frames arriving on a declared-RTCP channel — an
+    // audio PT on ch1 is NOT misrouted into AudioAu; it counts rtcpDropped and video emission stays intact.
+    // The real-world fix for this anomaly lives at its source (.rtsp-lab server sends audio on its negotiated
+    // channel — owned by 13-09 Task 1); the correct-server counterpart is `audio on the negotiated channel 2`.
     @Test
-    fun `audio on channel 1 reaches onAudioAu despite rtcpChannels 1 and 3`() {
+    fun `audio on channel 1 counts rtcpDropped under SETUP-authoritative channels`() {
         val server = labServer(FakeScenario.LAB_LIVE) // audioChannel default 1 = the lab quirk
         server.start()
         val rec = Recorder()
@@ -525,16 +543,17 @@ class RtspClientTest {
             client.startAsync()
             assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
             // Wait bounded: give the pump several audio batches (~every other batch at 5ms pacing).
-            awaitUntil({ server.pumpFramesWritten.get() >= 20 }, 5000)
+            awaitUntil({ server.pumpFramesWritten.get() >= 24 }, 5000)
             val audioCount = synchronized(rec.lock) { rec.audioAus.size }
-            val packetsSeen = rec.rtpPackets.get()
-            assertTrue(
-                audioCount > 0,
-                "AUDIO DROP REPRO: frames written by pump=${server.pumpFramesWritten.get()}, " +
-                    "packets reaching depacketizer callbacks=$packetsSeen, audio AUs=$audioCount — channel 1 is " +
-                    "in rtcpChannels={1,3} (videoPair.second), dropped at the RTCP gate before pt routing. " +
-                    "Channel-routing arm.",
-            )
+            val videos = synchronized(rec.lock) { rec.videoAus.size }
+            val dpStats = depacketizerForTest(client)?.stats()
+            // Channel authority invariant (T-13-21): ch1 frames arrive on the wire and are dropped+counted
+            // as RTCP inside the depacketizer — never parsed into AudioAu...
+            assertTrue((dpStats?.rtcpDropped ?: 0L) >= 1L, "ch1 audio frames must be counted rtcpDropped, got $dpStats")
+            assertEquals(0, audioCount, "ch1 is in rtcpChannels={1,3} from SETUP pairs — audio there must be " +
+                "dropped as RTCP, not parsed (channel-authority invariant). stats=$dpStats")
+            // ...while video on ch0 keeps flowing (the gate does not corrupt the video arm).
+            assertTrue(videos > 0, "video emission must survive the quirky server: AUs=$videos stats=$dpStats")
         } finally {
             client.close()
             server.stop()
