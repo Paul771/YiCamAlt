@@ -4,7 +4,7 @@ milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
 stopped_at: Completed 13-05-PLAN.md
-last_updated: "2026-12-05T12:53:09.630Z"
+last_updated: "2026-12-06T08:12:50.886Z"
 last_activity: 2026-12-05
 progress:
   total_phases: 7
