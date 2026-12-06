@@ -1,10 +1,13 @@
 // FILE: FakeRtspServer.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Loopback scriptable RTSP/1.0 server for JVM tests of RtspClient (plan 13-02 tracer).
 //   SCOPE: ServerSocket on 127.0.0.1:0; speaks line-based RTSP with digest/basic challenges, serves a fixture
 //     SDP, replies SETUP with the requested interleaved pair, injects $-framed RTP after PLAY, supports scripted
 //     silent sockets / mid-stream drops / keepalive-454 variants; records method+CSeq+headers per request.
+//     Plan 13-07 adds continuous LAB-LIKE streaming modes: a paced writer thread emitting $-frames exactly like
+//     .rtsp-lab/rtsp_lab_server.py pump() (marker EXACT or starvation NONE), audio-on-channel-1 quirk replay,
+//     half-frame split writes, and mixed/split keepalive-answer segments over the media stream.
 //   DEPENDS: RtpTestFixtures (shared builders), DigestAuth (server-side response computation)
 //   LINKS: M-RTSP-CORE, V-M-RTSP-CORE, T-13-04, T-13-05
 //   ROLE: TEST
@@ -16,24 +19,43 @@ package com.yicamalt.rtsp
 
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 // START_MODULE_MAP
-//   FakeScenario - NORMAL | NO_AUTH | SILENT_AFTER_PLAY | KEEPALIVE_454 | DESCRIBE_404 | DROP_MID_STREAM | STALE_ONCE.
+//   FakeScenario - NORMAL | NO_AUTH | SILENT_AFTER_PLAY | KEEPALIVE_454 | DESCRIBE_404 | DROP_MID_STREAM |
+//     STALE_ONCE | LAB_LIVE | LAB_NO_MARKER (13-07 continuous-pump scenarios).
+//   PumpMode - BATCHES (default lab pacing) | SPLIT_FRAMES (half-frame writes) | MIXED_SEGMENT (keepalive answer
+//     appended inside a $ batch) | SPLIT_ANSWER (ASCII answer straddled by a $ frame: head … $frame … CRLFCRLF).
 //   RecordedRequest - one parsed client request (method, cseq, headers lowercased, body).
 //   FakeRtspServer - class: start(), port, requests, connectionCount, awaitTeardown(ms), awaitConnection(ms),
-//     stop(), setStreamBytes().
+//     stop(), setStreamBytes(); 13-07 knobs: sdpOverride, pumpMode, auGroupCount, pumpIntervalMs, audioChannel,
+//     markerMode, keepaliveCseq, lastWriteSize, pumpFramesWritten/pumpBatchesWritten.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 1 (RED): created as the test harness for RtspClient handshake/framing.
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 1: LAB_LIVE / LAB_NO_MARKER scenarios + daemon pump thread
+//     faithful to the lab capture (per-AU ts grouping, marker policy, audio channel quirk, split writes,
+//     keepalive-answer interleaving modes). NORMAL keeps its one-shot streamBytes behavior untouched.
+//   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 1 (RED): created as the test harness for RtspClient handshake/framing.
 // END_CHANGE_SUMMARY
 
-enum class FakeScenario { NORMAL, NO_AUTH, SILENT_AFTER_PLAY, KEEPALIVE_454, DESCRIBE_404, DROP_MID_STREAM, STALE_ONCE }
+enum class FakeScenario {
+    NORMAL, NO_AUTH, SILENT_AFTER_PLAY, KEEPALIVE_454, DESCRIBE_404, DROP_MID_STREAM, STALE_ONCE,
+    // Continuous paced pump streaming the exact lab packetization (marker on last NAL per AU).
+    LAB_LIVE,
+    // Same pump but marker=0 on EVERY packet — the guaranteed-starvation shape under today's emit rule.
+    LAB_NO_MARKER,
+}
+
+// Writer-thread segment shapes for the 13-07 device-paradox diagnostics.
+enum class PumpMode { BATCHES, SPLIT_FRAMES, MIXED_SEGMENT, SPLIT_ANSWER }
+
 class RecordedRequest(
     val method: String,
     val uri: String,
@@ -95,6 +117,24 @@ class FakeRtspServer(
             java.security.MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") {
                 "%02x".format(it.toInt() and 0xFF)
             }
+
+        // LAB SDP (13-07): mirrors .rtsp-lab/test.sdp — 44100/stereo AAC, sizelength=16, config=1390, no sprop.
+        val LAB_SDP: String = listOf(
+            "v=0",
+            "o=- 0 0 IN IP4 127.0.0.1",
+            "s=SYNTH-LAB",
+            "c=IN IP4 0.0.0.0",
+            "t=0 0",
+            "a=control:*",
+            "m=video 0 RTP/AVP 96",
+            "a=rtpmap:96 H264/90000",
+            "a=fmtp:96 packetization-mode=1",
+            "a=control:trackID=0",
+            "m=audio 0 RTP/AVP 97",
+            "a=rtpmap:97 MPEG4-GENERIC/44100/2",
+            "a=fmtp:97 profile-level-id=1;mode=AAC-hbr;sizelength=16;indexlength=3;indexdeltalength=3;config=1390",
+            "a=control:trackID=1",
+        ).joinToString("\r\n") + "\r\n"
     }
 
     val requests: MutableList<RecordedRequest> = Collections.synchronizedList(ArrayList())
@@ -115,6 +155,29 @@ class FakeRtspServer(
     // Answer exactly the first keepalive after PLAY with 454 (KEEPALIVE_454 scenario), then stay quiet.
     @Volatile var failFirstKeepalive = true
 
+    // START_BLOCK_LAB_PUMP_KNOBS
+    // Plan 13-07 streaming-mode knobs (all SYNTH, loopback-only).
+    /** When set, DESCRIBE serves this instead of DEFAULT_SDP (tests pass FakeRtspServer.LAB_SDP). */
+    var sdpOverride: String? = null
+    /** Segment shape of the LAB_* writer thread. */
+    var pumpMode: PumpMode = PumpMode.BATCHES
+    /** Video AU groups per repetition cycle of the pump (each cycle emits groupCount AUs). */
+    var auGroupCount: Int = 24
+    /** Sleep between pump batches; tests compress to 5-10ms (lab real pacing is 66ms). */
+    var pumpIntervalMs: Long = 8L
+    /** Interleaved channel audio frames go on — the lab quirk writes ch1 unconditionally. */
+    var audioChannel: Int = 1
+    /** Marker policy; normally derived from the scenario (LAB_LIVE=EXACT, LAB_NO_MARKER=NONE). */
+    var markerMode: LabMarkerMode = LabMarkerMode.EXACT
+    /** CSeq stamped into keepalive answers for MIXED_SEGMENT / SPLIT_ANSWER (must match the client's request). */
+    @Volatile var keepaliveCseq: Int = -1
+    /** Bytes of the most recent write() — coalescing evidence for the deterministic read test. */
+    @Volatile var lastWriteSize: Int = 0
+        private set
+    val pumpFramesWritten = AtomicInteger(0)
+    val pumpBatchesWritten = AtomicInteger(0)
+    // END_BLOCK_LAB_PUMP_KNOBS
+
     val baseUrl: String get() = "rtsp://127.0.0.1:$port/stream"
 
     fun start() {
@@ -133,6 +196,67 @@ class FakeRtspServer(
         while (System.currentTimeMillis() < deadline) {
             if (acceptorParked.get()) return
             runCatching { Thread.sleep(5) }
+        }
+    }
+
+    // Pump-mode helper for RtspClientTest: park a raw loopback client socket at FakeRtspServer's port and wait
+    // until the request reader has consumed it, so the next connect cannot hit a pending-backlog SYN. The probe
+    // authenticates (digest) so OPTIONS gets 200 and the handler loops back to readRequest — its connection
+    // never sends PLAY, so no media frames reach it. Reading the "RTSP/1.0" prefix proves accept+parse done.
+    fun awaitPendingConnectionDrained(timeoutMs: Long = 3000): Boolean {
+        val probe = try {
+            Socket().apply {
+                connect(InetSocketAddress("127.0.0.1", port), timeoutMs.toInt().coerceAtMost(1000))
+                getOutputStream().apply {
+                    write("OPTIONS rtsp://127.0.0.1:$port/stream RTSP/1.0\r\nCSeq: 900\r\n\r\n".toByteArray())
+                    flush()
+                }
+            }
+        } catch (e: Exception) {
+            return false
+        }
+        var drained = false
+        try {
+            probe.soTimeout = timeoutMs.toInt().coerceAtMost(3000)
+            val inp = probe.getInputStream()
+            val outp = probe.getOutputStream()
+            // Read the first answer line; if it is a 401 challenge, replay authenticated once.
+            val first = readProbeLine(inp) ?: return false.also { runCatching { probe.close() } }
+            if (first.contains("401")) {
+                val auth = Regex("nonce=\"([^\"]*)\"").find(first)?.groupValues?.get(1) ?: NONCE_A
+                val ha1 = md5Hex("$username:$realm:$password")
+                val ha2 = md5Hex("OPTIONS:rtsp://127.0.0.1:$port/stream")
+                val nc = "00000001"
+                val resp = md5Hex("$ha1:$auth:$nc:$CNONCE:auth:$ha2")
+                outp.write(
+                    ("OPTIONS rtsp://127.0.0.1:$port/stream RTSP/1.0\r\nCSeq: 901\r\nAuthorization: Digest username=\"$username\", realm=\"$realm\", " +
+                        "nonce=\"$auth\", uri=\"rtsp://127.0.0.1:$port/stream\", qop=auth, nc=$nc, cnonce=\"$CNONCE\", response=\"$resp\"\r\n\r\n")
+                        .toByteArray(),
+                )
+                outp.flush()
+            }
+            val second = readProbeLine(inp)
+            drained = second != null
+        } catch (e: Exception) {
+            // Timeout / reset: treat as not drained.
+        }
+        runCatching { probe.close() }
+        awaitIdleAcceptor(timeoutMs)
+        return drained
+    }
+
+    private fun readProbeLine(inp: java.io.InputStream): String? {
+        val sb = StringBuilder()
+        try {
+            while (true) {
+                val b = inp.read()
+                if (b < 0) return if (sb.isEmpty()) null else sb.toString()
+                sb.append(b.toChar())
+                if (sb.endsWith("\r\n\r\n")) return sb.toString()
+                if (sb.length > 8192) return sb.toString()
+            }
+        } catch (e: Exception) {
+            return if (sb.isEmpty()) null else sb.toString()
         }
     }
 
@@ -212,6 +336,9 @@ class FakeRtspServer(
                         output.write(streamBytes)
                         output.flush()
                     }
+                    if (scenario == FakeScenario.LAB_LIVE || scenario == FakeScenario.LAB_NO_MARKER) {
+                        startLabPump(output, socket)
+                    }
                     if (scenario == FakeScenario.SILENT_AFTER_PLAY) {
                         // Keep the socket open but silent: close() must still finish bounded.
                         continue
@@ -224,6 +351,101 @@ class FakeRtspServer(
             runCatching { socket.close() }
         }
     }
+
+    // START_BLOCK_LAB_PUMP
+    // Continuous writer thread started after PLAY for LAB_* scenarios. Mirrors .rtsp-lab/rtsp_lab_server.py
+    // pump(): single NAL per packet, marker policy from markerMode (EXACT = last NAL of each AU; NONE = the
+    // starvation shape), ts += 6000 per AU, audio every other batch on `audioChannel` (the lab quirk = ch 1).
+    // BATCHES writes whole frame-groups per flush so a client 8192-byte read returns MULTIPLE $-frames;
+    // SPLIT_FRAMES writes one frame in halves with a flush between to force reads straddling frame boundaries;
+    // MIXED_SEGMENT appends a keepalive answer INSIDE a media segment; SPLIT_ANSWER writes the ASCII head, then
+    // a $-frame, then the CRLFCRLF tail as separate writes — the awaitKeepaliveAnswer private-ctrl hazard.
+    private fun startLabPump(output: java.io.OutputStream, socket: Socket) {
+        val mode = if (scenario == FakeScenario.LAB_NO_MARKER) LabMarkerMode.NONE else markerMode
+        val groups = RtpTestFixtures.labAuGroups(auGroupCount.coerceAtLeast(4))
+        val t = Thread({
+            var seqV = 0
+            var tsV = 0L
+            var seqA = 0
+            var tsA = 0L
+            var cycle = 0
+            fun nextVideoBatch(groupSubset: List<List<ByteArray>> = groups): List<ByteArray> {
+                val frames = RtpTestFixtures.labVideoFrames(groupSubset, mode, seqV, tsV)
+                seqV = (seqV + groupSubset.sumOf { it.size }) and 0xFFFF
+                tsV += 6000L * groupSubset.size
+                pumpFramesWritten.addAndGet(frames.size)
+                return frames
+            }
+            try {
+                while (running && !socket.isClosed) {
+                    when (pumpMode) {
+                        PumpMode.BATCHES -> {
+                            val batch = ArrayList(nextVideoBatch())
+                            if (cycle % 2 == 0) {
+                                batch += RtpTestFixtures.interleaved(audioChannel, RtpTestFixtures.aacHbrPacket(seqA, tsA))
+                                seqA++; tsA += 1024
+                            }
+                            writeBatch(output, batch)
+                        }
+                        PumpMode.SPLIT_FRAMES -> {
+                            for (f in nextVideoBatch()) {
+                                if (!running || socket.isClosed) return@Thread
+                                writeRaw(output, f.copyOfRange(0, f.size / 2))
+                                writeRaw(output, f.copyOfRange(f.size / 2, f.size))
+                            }
+                            if (cycle % 2 == 0) {
+                                writeRaw(output, RtpTestFixtures.interleaved(audioChannel, RtpTestFixtures.aacHbrPacket(seqA, tsA)))
+                                seqA++; tsA += 1024
+                            }
+                            pumpBatchesWritten.incrementAndGet()
+                        }
+                        PumpMode.MIXED_SEGMENT -> {
+                            val seg = ByteArrayOutputStream()
+                            val frames = nextVideoBatch()
+                            frames.take(2).forEach { seg.write(it) }
+                            if (keepaliveCseq >= 0) seg.write(RtpTestFixtures.keepaliveAnswer(keepaliveCseq))
+                            frames.drop(2).forEach { seg.write(it) }
+                            writeRaw(output, seg.toByteArray())
+                            pumpBatchesWritten.incrementAndGet()
+                        }
+                        PumpMode.SPLIT_ANSWER -> {
+                            if (keepaliveCseq >= 0) {
+                                // Hazard replay: partial ASCII head … $-frame … CRLFCRLF tail (three writes).
+                                val ans = RtpTestFixtures.keepaliveAnswer(keepaliveCseq)
+                                val split = "RTSP/1.0 200 OK\r\n".length
+                                writeRaw(output, ans.copyOfRange(0, split))
+                                val oneFrame = nextVideoBatch(listOf(groups[cycle % groups.size]))
+                                writeRaw(output, oneFrame[0])
+                                writeRaw(output, ans.copyOfRange(split, ans.size))
+                            } else {
+                                writeBatch(output, ArrayList(nextVideoBatch()))
+                            }
+                        }
+                    }
+                    cycle++
+                    runCatching { Thread.sleep(pumpIntervalMs) }
+                }
+            } catch (e: Exception) {
+                // Client closed mid-stream: normal pump death.
+            }
+        }, "fake-rtsp-pump").apply { isDaemon = true }
+        threads += t
+        t.start()
+    }
+
+    private fun writeBatch(output: java.io.OutputStream, frames: List<ByteArray>) {
+        val seg = ByteArrayOutputStream()
+        frames.forEach { seg.write(it) }
+        writeRaw(output, seg.toByteArray())
+        pumpBatchesWritten.incrementAndGet()
+    }
+
+    private fun writeRaw(output: java.io.OutputStream, bytes: ByteArray) {
+        output.write(bytes)
+        output.flush()
+        lastWriteSize = bytes.size
+    }
+    // END_BLOCK_LAB_PUMP
 
     private fun readRequest(input: java.io.InputStream): ByteArray? {
         val buf = ByteArrayOutputStream(256)
@@ -279,7 +501,7 @@ class FakeRtspServer(
                     output.write("RTSP/1.0 404 Not Found\r\nCSeq: ${cseq ?: 0}\r\n\r\n".toByteArray())
                     return
                 }
-                val body = sdp.toByteArray()
+                val body = (sdpOverride ?: sdp).toByteArray()
                 val resp = "RTSP/1.0 200 OK\r\nCSeq: ${cseq ?: 0}\r\nContent-Type: application/sdp\r\nContent-Length: ${body.size}\r\n\r\n"
                 output.write(resp.toByteArray() + body)
             }

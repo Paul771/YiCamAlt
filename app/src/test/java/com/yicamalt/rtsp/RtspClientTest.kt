@@ -18,7 +18,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,10 +29,14 @@ import java.util.concurrent.atomic.AtomicReference
 
 // START_MODULE_MAP
 //   RtspClientTest - seven behavior tests; RecordingListener local sink for client callbacks.
+//   13-07 additions: `coalesces multiple frames per socket read` (PumpMode harness proof), lab-pump fixtures
+//     via RtpTestFixtures.labVideoFrames / FakeRtspServer LAB_* scenarios.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): diagnostics stripped; test 6 asserts one connection
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 1: deterministic coalescing pin proving the LAB pump batches
+//     deliver MULTIPLE complete $-frames inside one 8192-byte socket read (device-parity chunking).
+//   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): diagnostics stripped; test 6 asserts one connection
 //     ATTEMPT (the sandbox BindException quirk needs one silent same-target retry that never reaches the
 //     server — see RtspClient BLOCK_CONNECT comment).
 // END_CHANGE_SUMMARY
@@ -295,6 +301,79 @@ class RtspClientTest {
             wrong.stop()
         }
     }
+
+    // START_BLOCK_LAB_PUMP_TESTS
+    // Task 1 pin (plan 13-07): the LAB pump writes frame batches per flush — a client read buffer of 8192 must
+    // observe MULTIPLE complete $-frames in one read (device-parity chunking). Deterministic proof via a raw
+    // probe socket: connect AFTER the acceptor is parked (pending-SYN trap avoided), drain the PLAY response
+    // byte-exact, then take a single 8192-byte read and count '$' markers + total bytes vs the largest frame.
+    @Test
+    fun `coalesces multiple frames per socket read`() {
+        // Fresh NO_AUTH server: the raw probe needs no digest dance, and awaitIdleAcceptor guarantees the
+        // acceptor is parked before the probe connects (pending-backlog SYN trap from 13-02).
+        val server = FakeRtspServer(FakeScenario.LAB_LIVE, username = null, password = null)
+        server.sdpOverride = FakeRtspServer.LAB_SDP
+        server.auGroupCount = 24
+        server.pumpIntervalMs = 5
+        server.start()
+        val sock = Socket().apply {
+            connect(InetSocketAddress("127.0.0.1", server.port), 3000)
+            tcpNoDelay = true
+        }
+        try {
+            val out = sock.getOutputStream()
+            val input = sock.getInputStream()
+            var cseq = 0
+            fun requestLine(method: String) {
+                out.write("$method rtsp://127.0.0.1:${server.port}/stream RTSP/1.0\r\nCSeq: ${++cseq}\r\n\r\n".toByteArray())
+                out.flush()
+                readAsciiResponse(input)
+            }
+            requestLine("OPTIONS")
+            requestLine("DESCRIBE")
+            requestLine("SETUP")
+            requestLine("SETUP")
+            requestLine("PLAY")
+            // Single bounded read — the same shape RtspClient's pump uses.
+            sock.soTimeout = 3000
+            val buf = ByteArray(8192)
+            val n = input.read(buf)
+            assertTrue(n > 0, "pump delivered nothing (n=$n)")
+            var dollarMarkers = 0
+            var i = 0
+            while (i + 3 < n) {
+                if (buf[i].toInt() == 0x24) {
+                    val flen = ((buf[i + 2].toInt() and 0xFF) shl 8) or (buf[i + 3].toInt() and 0xFF)
+                    if (flen in 12..1400 && i + 4 + flen <= n) { dollarMarkers++; i += 4 + flen } else i++
+                } else i++
+            }
+            // Multiple complete frames coalesced into ONE read (acceptance criterion; no wall-clock thresholds).
+            assertTrue(dollarMarkers >= 2, "one read carried only $dollarMarkers complete $-frames (bytes=$n)")
+            // The read is far larger than the largest single lab frame (~28 bytes with headers).
+            assertTrue(n >= 3 * 28, "read of $n bytes not >= 3x the largest single fixture frame")
+        } finally {
+            runCatching { sock.close() }
+            server.stop()
+        }
+    }
+
+    private fun readAsciiResponse(input: java.io.InputStream): String {
+        val sb = StringBuilder()
+        while (true) {
+            val b = input.read()
+            if (b < 0) break
+            sb.append(b.toChar())
+            if (sb.endsWith("\r\n\r\n")) {
+                // DESCRIBE answers carry an SDP body: consume Content-Length octets past the header end.
+                val cl = Regex("Content-Length: (\\d+)", RegexOption.IGNORE_CASE).find(sb)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                repeat(cl) { val x = input.read(); if (x >= 0) sb.append(x.toChar()) }
+                break
+            }
+            if (sb.length > 65536) break
+        }
+        return sb.toString()
+    }
+    // END_BLOCK_LAB_PUMP_TESTS
 }
 
 private object ServerSocketProbe {
