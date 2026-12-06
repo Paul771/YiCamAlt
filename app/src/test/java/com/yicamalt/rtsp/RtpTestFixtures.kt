@@ -1,5 +1,5 @@
 // FILE: RtpTestFixtures.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Shared synthetic RTP/interleaved byte builders for plan 13-02 JVM tests (patterns established in
 //     plan 13-01's RtpDepacketizerTest, extracted so RtspClientTest and RtspCameraLinkTest reuse them).
@@ -25,7 +25,10 @@ package com.yicamalt.rtsp
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 1: lab-faithful builders added (pump() wire shape mirrored from
+//   LAST_CHANGE: v0.3.0 - GSD plan 13-08 Task 1 (GREEN): aacHbrRaw header value LEFT-ALIGNED into the 24-bit
+//     AU-headers region (RFC 3640 — the old right-aligned encoding decoded size=0 under any parser, which is
+//     why the ch2 control stayed RED even after the depacketizeAac loop fix). SYNTH payloads only.
+//   PREVIOUS: v0.2.0 - GSD plan 13-07 Task 1: lab-faithful builders added (pump() wire shape mirrored from
 //     .rtsp-lab/rtsp_lab_server.py — one NAL per packet, marker_needed = len(au)-1, ts += 6000 per AU, audio
 //     AAC-hbr sizeLength=16). SYNTH payloads only.
 //   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 1 (RED): extracted from the 13-01 depacketizer helper shape.
@@ -110,10 +113,11 @@ object RtpTestFixtures {
     }
 
     // AAC-hbr raw packet (no $ wrapper) in the LAB fmtp shape: sizelength=16, indexlength=3 → the 19-bit AU
-    // header = size(16 bits) | index(3 bits), MSB-first across three bytes after the 2-byte headers-length
-    // field (0x0018 = 24). depacketizeAac bitAt()s from absolute bit offset (from+2)*8. pt=97.
+    // header = size(16 bits) | index(3 bits), LEFT-ALIGNED into headers-length = 24 bits (MSB-first across
+    // three bytes after the 2-byte headers-length field 0x0018). depacketizeAac bitAt()s from absolute bit
+    // offset (from+2)*8. pt=97. (13-08 fix: the old encoding wrote the value right-aligned — size decoded 0.)
     fun aacHbrRaw(seq: Int, ts: Long, auSize: Int = 12): ByteArray {
-        val hdrBits = (auSize shl 3) or 0 // 16-bit size then 3-bit index = 19 bits total
+        val hdrBits = ((auSize shl 3) or 0) shl (24 - 19) // 19-bit value left-aligned into the 24-bit region
         val header = byteArrayOf(
             0x00, 0x18, // AU-headers-length = 24 bits
             (hdrBits shr 16).toByte(), (hdrBits shr 8).toByte(), hdrBits.toByte(),

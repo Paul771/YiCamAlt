@@ -1,10 +1,12 @@
 // FILE: RtpDepacketizer.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Consume TCP-interleaved octets (RFC 2326 §10.12) and turn RTP payloads into complete Annex-B
 //     H.264 access units and ADTS AAC frames for the live pipeline (RTSP-02).
 //   SCOPE: InterleavedFramer state machine ($ + channel + BE length, control bytes routed separately);
-//     RTP header parse; H.264 single-NAL / STAP-A(24) / FU-A(28) -> VideoAu; AAC-hbr AU-headers -> AudioAu
+//     RTP header parse; H.264 single-NAL / STAP-A(24) / FU-A(28) -> VideoAu (AU closes on marker OR payload
+//     ts change, same-ts packets accumulate — plan 13-08 GAP-1 fix); AAC-hbr AU-headers (byte-aligned, any
+//     sizelength/indexlength incl. the lab sl=16/il=3 shape) -> AudioAu
 //     with regenerated ADTS header; RTCP-channel drop; reset() for reconnect. No sockets — the caller
 //     (RtspClient, plan 13-02) pumps bytes from its reader thread.
 //   DEPENDS: SdpParser (VideoTrack/AudioTrack descriptors), RtspTypes
@@ -31,7 +33,14 @@ import java.io.ByteArrayOutputStream
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-01 Task 3 (GREEN): all six behavior suites pass.
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-08 Task 1 (GAP-1 fix, 13-07 routing signal): depacketizeH264 AU rule
+//     widened from marker-only close to marker OR payload-ts-change close — same-ts single-NAL packets now
+//     ACCUMULATE into one AU (pre-IDR SPS/PPS attach forward); abandon survives only for same-ts start
+//     restarts and incomplete FU-A chains crossing a ts boundary (fuChainOpen flag; never-emit-truncated
+//     invariant + pendingResets counting kept). depacketizeAac rewritten to byte-aligned RFC 3640 header
+//     iteration so sizelength=16/indexlength=3 (headers-length 24) emits instead of dropping every packet
+//     (13-07 pin #5). PENDING_CAP (T-13-01) untouched.
+//   PREVIOUS: v0.1.0 - GSD plan 13-01 Task 3 (GREEN): all six behavior suites pass.
 //     AU boundary rule per RESEARCH Q3#3: marker bit OR a new start-NAL/S-fragment ends an AU.
 // END_CHANGE_SUMMARY
 
@@ -90,7 +99,8 @@ class RtpDepacketizer(
     private var pendingTs = -1L
     private var pendingSeq = -1
     private var pendingOverflow = false
-    private var pendingOpen = false // an AU is in flight but its marker has not arrived yet
+    private var pendingOpen = false // an AU is in flight but its boundary (marker / ts change) has not arrived yet
+    private var fuChainOpen = false // an FU-A chain started but its E bit has not arrived (truncation guard)
 
     companion object {
         const val PENDING_CAP_BYTES = 1024 * 1024
@@ -204,6 +214,7 @@ class RtpDepacketizer(
                     pending.reset()
                     pendingTypes.clear()
                     pendingOpen = false
+                    fuChainOpen = false
                     pendingResets++
                     dropped++
                 }
@@ -213,7 +224,7 @@ class RtpDepacketizer(
         fun appendNal(header: Int, bodyFrom: Int) = appendNal(header, bodyFrom, packet.size - bodyFrom)
 
         fun emit() {
-            if (pendingOverflow || pending.size() == 0) { pending.reset(); pendingTypes.clear(); pendingOpen = false; return }
+            if (pendingOverflow || pending.size() == 0) { pending.reset(); pendingTypes.clear(); pendingOpen = false; fuChainOpen = false; return }
             val annexB = pending.toByteArray()
             val types = pendingTypes.toIntArray()
             val key = types.any { it == 5 }
@@ -222,20 +233,31 @@ class RtpDepacketizer(
             pending.reset()
             pendingTypes.clear()
             pendingOpen = false
+            fuChainOpen = false
         }
 
-        // Boundary rule (RESEARCH Q3#3): a new AU packet (start-NAL / STAP-A / FU-A S) arriving while the
-        // previous AU is still open (its marker never came) abandons that AU — truncated access units are
-        // never emitted; pendingResets counts it. A completed AU (marker handled) leaves nothing to abandon.
-        val fuStart = nalType == 28 && packet.getOrElse(from + 1) { 0 }.toInt().let { it and 0x80 != 0 }
-        val isStart = nalType in 1..23 || nalType == 24 || fuStart
-        if (isStart && pendingOpen) {
+        fun abandon() {
             dropped++
             pendingResets++
             pending.reset()
             pendingTypes.clear()
             pendingOverflow = false
             pendingOpen = false
+            fuChainOpen = false
+        }
+
+        // Boundary rule (GAP-1 fix, plan 13-08; supersedes RESEARCH Q3#3 marker-only close): an AU closes on
+        // the RTP marker bit OR when the payload timestamp changes — same-ts packets ACCUMULATE into one AU
+        // (pre-IDR SPS/PPS attach forward to the following AU). A ts change with an INCOMPLETE FU-A chain
+        // abandons instead (never emit a truncated unit); start-NAL abandonment survives ONLY for a fresh
+        // FU-A S over an open same-ts chain (genuine fragmentation restart) — ordinary same-ts start NALs
+        // like SPS->PPS now append. pendingResets counts every abandon.
+        val fuStart = nalType == 28 && packet.getOrElse(from + 1) { 0 }.toInt().let { it and 0x80 != 0 }
+        val isStart = nalType in 1..23 || nalType == 24 || fuStart
+        if (isStart && pendingOpen && ts != pendingTs) {
+            if (fuChainOpen) abandon() else emit()
+        } else if (fuStart && pendingOpen && fuChainOpen && ts == pendingTs) {
+            abandon() // same-ts FU-A restart over an incomplete chain: superseded, never emitted truncated
         }
         if (!pendingOpen) { pendingTs = ts; pendingSeq = seq }
 
@@ -256,7 +278,7 @@ class RtpDepacketizer(
                         pendingTypes.add(packet[p].toInt() and 0x1F)
                         pendingOpen = true
                         if (pending.size() > PENDING_CAP_BYTES) {
-                            pendingOverflow = true; pending.reset(); pendingTypes.clear(); pendingOpen = false; pendingResets++; dropped++
+                            pendingOverflow = true; pending.reset(); pendingTypes.clear(); pendingOpen = false; fuChainOpen = false; pendingResets++; dropped++
                         }
                     }
                     p += nlen
@@ -271,6 +293,7 @@ class RtpDepacketizer(
                 if (s) {
                     // The isStart guard above already closed/abandoned any open AU; begin a fresh one here.
                     pendingTs = ts; pendingSeq = seq
+                    fuChainOpen = true
                     appendNal((b0 and 0xE0) or innerType, from + 2, packet.size - from - 2)
                     pendingTypes.add(innerType)
                 } else if (pendingOpen && pending.size() > 0 && !pendingOverflow) {
@@ -282,7 +305,10 @@ class RtpDepacketizer(
                 } else {
                     dropped++ // fragment without its start
                 }
-                if (e && !pendingOverflow && pendingOpen && pending.size() > 0) emit()
+                if (e) {
+                    if (!pendingOverflow && pendingOpen && pending.size() > 0) emit()
+                    fuChainOpen = false
+                }
             }
             else -> dropped++ // STAP-B/MTAP/FU-B etc out of v1 scope
         }
@@ -296,20 +322,28 @@ class RtpDepacketizer(
         val track = audio ?: run { dropped++; return }
         if (from + 2 > packet.size) { dropped++; return }
         val headersBits = ((packet[from].toInt() and 0xFF) shl 8) or (packet[from + 1].toInt() and 0xFF)
-        var bitPos = (from + 2) * 8
         val headersEnd = from + 2 + headersBits / 8
         val totalBits = packet.size * 8
         if (headersEnd > packet.size) { dropped++; return }
         val sizeBits = track.sizeLength
         val indexBits = track.indexLength
+        // RFC 3640 §2.11.1: AU headers are BYTE-ALIGNED octets inside the declared AU-headers-length region
+        // (size then index, MSB-first; trailing bits zero). The old bit-walking loop bound compared the bit
+        // cursor against headersBits WITHOUT the header's own width — sl=16/il=3 (a 19-bit field in a 24-bit
+        // region) rejected its first header outright (GAP-1 audio defect, 13-07 pin #5).
+        val headerBytes = (sizeBits + indexBits + 7) / 8
+        var hp = from + 2
         var dataPos = headersEnd
         var emittedAny = false
-        while (bitPos + sizeBits + indexBits <= totalBits && (bitPos - (from + 2) * 8) < headersBits) {
+        while (hp + headerBytes <= headersEnd && dataPos < packet.size) {
             var auSize = 0
-            var idx = 0
-            for (k in 0 until sizeBits) { auSize = (auSize shl 1) or bitAt(packet, bitPos + k) }
-            for (k in 0 until indexBits) { idx = (idx shl 1) or bitAt(packet, bitPos + sizeBits + k) }
-            bitPos += sizeBits + indexBits
+            for (k in 0 until sizeBits) {
+                val bit = hp * 8 + k
+                if (bit >= totalBits) { auSize = -1; break }
+                auSize = (auSize shl 1) or bitAt(packet, bit)
+            }
+            if (auSize < 0) break
+            hp += headerBytes
             if (auSize <= 0 || dataPos + auSize > packet.size) { dropped++; break }
             val ts = ((packet[4].toLong() and 0xFF) shl 24) or ((packet[5].toLong() and 0xFF) shl 16) or
                 ((packet[6].toLong() and 0xFF) shl 8) or (packet[7].toLong() and 0xFF)
@@ -368,6 +402,7 @@ class RtpDepacketizer(
         pendingSeq = -1
         pendingOverflow = false
         pendingOpen = false
+        fuChainOpen = false
         state = State.WAIT_MARKER
         controlBuf.reset()
         // END_BLOCK_RESET_PENDING
