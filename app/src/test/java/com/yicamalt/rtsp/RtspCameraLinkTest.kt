@@ -1,11 +1,12 @@
 // FILE: RtspCameraLinkTest.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: JVM sink-contract tests for RtspCameraLink against the loopback FakeRtspServer (plan 13-02 Task 2,
 //     RTSP-02 / RESEARCH Q6 mapping table).
 //   SCOPE: happy-path state flow + VideoUnit/AudioUnit field assertions; parameterized RtspError -> LinkError
 //     mapping with supervisor classify()/classifyClosed() expectations; never-retries invariant; close()
-//     idempotency + bounded join; start/close x20 thread-leak soak; capabilities/talk/archive refusals.
+//     idempotency + bounded join; start/close x20 thread-leak soak; capabilities/talk/archive refusals;
+//     plan 13-07 adds the GAP-1 lab-shape Streaming pin over the continuous LAB_LIVE pump.
 //   DEPENDS: RtspCameraLink, FakeRtspServer, RtpTestFixtures, LiveSessionSupervisor classify functions
 //   LINKS: M-RTSP-LINK, V-M-RTSP-LINK, T-13-04, T-13-05
 //   ROLE: TEST
@@ -34,11 +35,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 // START_MODULE_MAP
-//   RtspCameraLinkTest - six behavior tests; RecordingVideoSink/RecordingAudioSink locals; terminalAwait helper.
+//   RtspCameraLinkTest - seven behavior tests (13-07: `link publishes Streaming on a continuous lab-shape
+//     stream` GAP-1 pin); RecordingVideoSink/RecordingAudioSink locals; terminalAwait helper.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-02 Task 2 (RED): written before RtspCameraLink exists.
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 2: GAP-1 matrix pin — link reaches Streaming on the continuous
+//     lab-shape pump (GREEN expected today; its pass sharpens the device paradox).
+//   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 2 (RED): written before RtspCameraLink exists.
 // END_CHANGE_SUMMARY
 
 @Timeout(value = 90, unit = TimeUnit.SECONDS)
@@ -324,6 +328,40 @@ class RtspCameraLinkTest {
             server.stop()
         }
     }
+
+    // START_BLOCK_GAP1_MATRIX
+    // Test 7 (plan 13-07 GAP-1 matrix, [GREEN regression pin]): the literal device symptom (badge stuck on
+    // Connecting) expressed on the shape the JVM says SHOULD work — link.start over the continuous LAB_LIVE
+    // pump must publish LinkState.Streaming. Its GREEN sharpens the paradox and makes the RtspClientTest
+    // diagnostic arms (aggregation / channel-routing / pump-handoff) the explanation candidates.
+    @Test
+    fun `link publishes Streaming on a continuous lab-shape stream`() {
+        val server = FakeRtspServer(FakeScenario.LAB_LIVE, username = null, password = null)
+        server.sdpOverride = FakeRtspServer.LAB_SDP
+        server.auGroupCount = 24
+        server.pumpIntervalMs = 5
+        server.start()
+        val link = RtspCameraLink(
+            deviceId = "gap1-dev", host = "127.0.0.1", port = server.port, path = "/stream",
+            username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000),
+        )
+        val vsink = RecordingVideoSink()
+        try {
+            link.start(vsink)
+            assertTrue(vsink.firstLatch.await(10, TimeUnit.SECONDS), "no video unit from the lab-shape pump")
+            val st = link.state.value
+            assertTrue(st is LinkState.Streaming, "expected Streaming, got $st")
+            synchronized(vsink.lock) {
+                assertTrue(vsink.units.isNotEmpty())
+                assertEquals(78, vsink.units[0].info.codecId)
+            }
+        } finally {
+            link.close()
+            server.stop()
+        }
+    }
+    // END_BLOCK_GAP1_MATRIX
 
     private fun assertFalseDefault(value: Boolean) = assertTrue(!value, "expected default refusal false")
 

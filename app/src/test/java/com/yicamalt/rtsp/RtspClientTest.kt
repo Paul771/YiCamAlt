@@ -28,13 +28,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 // START_MODULE_MAP
-//   RtspClientTest - seven behavior tests; RecordingListener local sink for client callbacks.
-//   13-07 additions: `coalesces multiple frames per socket read` (PumpMode harness proof), lab-pump fixtures
-//     via RtpTestFixtures.labVideoFrames / FakeRtspServer LAB_* scenarios.
+//   RtspClientTest - seven behavior tests + 13-07 GAP-1 matrix (START_BLOCK_GAP1_MATRIX): lab-shape pins,
+//     NO_MARKER starvation pin, audio-ch1 routing pin + ch2 control, SPLIT_ANSWER keepalive diagnostic;
+//     RecordingListener local sink for client callbacks; labServer/awaitUntil helpers.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 1: deterministic coalescing pin proving the LAB pump batches
+//   LAST_CHANGE: v0.3.0 - GSD plan 13-07 Task 2: calibrated RED/GREEN repro matrix over the real socket pump
+//     (starvation pin, regression pins, device-paradox diagnostics — counter-signature evidence in messages).
+//   PREVIOUS: v0.2.0 - GSD plan 13-07 Task 1: deterministic coalescing pin proving the LAB pump batches
 //     deliver MULTIPLE complete $-frames inside one 8192-byte socket read (device-parity chunking).
 //   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 1 (GREEN): diagnostics stripped; test 6 asserts one connection
 //     ATTEMPT (the sandbox BindException quirk needs one silent same-target retry that never reaches the
@@ -373,7 +375,255 @@ class RtspClientTest {
         }
         return sb.toString()
     }
-    // END_BLOCK_LAB_PUMP_TESTS
+
+    // START_BLOCK_GAP1_MATRIX
+    // ═══ Plan 13-07 GAP-1 calibrated reproduction matrix (device UAT 13-DEVICE-VERIFICATION §2.5) ═══
+    // Pre-calibrated against today's sources (plan-checker B1): [GREEN] pins lock semantics 13-08 must keep;
+    // [RED] pins name the broken arm. Routing rule (SUMMARY): aggregation arm iff NO_MARKER is RED while the
+    // lab-shape pins are GREEN; pump/handoff arm iff a lab-shape pin is RED or SPLIT_ANSWER strands bytes;
+    // channel-routing arm iff audio-ch1 is RED. Evidence = Recorder proxy counters (packets-in vs AUs-out).
+
+    private fun labServer(
+        scenario: FakeScenario,
+        mode: PumpMode = PumpMode.BATCHES,
+        audioChannel: Int = 1,
+        groups: Int = 24,
+    ): FakeRtspServer {
+        val server = FakeRtspServer(scenario, username = null, password = null)
+        server.sdpOverride = FakeRtspServer.LAB_SDP
+        server.pumpMode = mode
+        server.auGroupCount = groups
+        server.pumpIntervalMs = 5
+        server.audioChannel = audioChannel
+        return server
+    }
+
+    // [GREEN regression pin] Lab-shape continuous stream over a REAL socket produces video AUs: exact marker
+    // emulation (last NAL per AU), ≥5 AUs with Annex-B start codes. Today the single-NAL P AUs (own marker)
+    // and IDR-alone AUs emit; this pins "the pump path delivers AUs at all" — failure here would route 13-08
+    // to the pump/handoff arm instead of aggregation. NOTE: keyframe groups arrive as [5]-only, pinned RED
+    // by the AU-boundaries test below; that is the aggregation defect, not a pump defect.
+    @Test
+    fun `lab-shape continuous stream over a real socket produces video AUs`() {
+        val server = labServer(FakeScenario.LAB_LIVE)
+        server.start()
+        val rec = Recorder()
+        val client = RtspClient(
+            host = "127.0.0.1", port = server.port, path = "/stream", username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000), listener = rec.listener(),
+        )
+        try {
+            client.startAsync()
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS), "PLAY never acked")
+            assertTrue(rec.videoAuLatch.await(10, TimeUnit.SECONDS), "no video AU from the lab-shape pump")
+            awaitUntil({ synchronized(rec.lock) { rec.videoAus.size } >= 5 }, 5000)
+            synchronized(rec.lock) {
+                assertTrue(rec.videoAus.size >= 5, "expected >=5 AUs, got ${rec.videoAus.size}")
+                rec.videoAus.forEach { au ->
+                    assertTrue(
+                        au.annexB.size >= 4 && au.annexB[0] == 0.toByte() && au.annexB[1] == 0.toByte() &&
+                            au.annexB[2] == 0.toByte() && au.annexB[3] == 1.toByte(),
+                        "AU must start with Annex-B start code",
+                    )
+                }
+                // Keyframe groups present ([SPS,PPS,IDR]).
+                assertTrue(rec.videoAus.any { it.isKeyFrame }, "no keyframe AU among ${rec.videoAus.size}")
+            }
+            assertNull(rec.terminal.get(), "unexpected terminal: ${rec.terminal.get()}")
+        } finally {
+            client.close()
+            server.stop()
+        }
+    }
+
+    // [RED guaranteed — aggregation-arm pin] Marker-less single-NAL P-run: same pump, per-AU ts grouping, but
+    // marker=0 on EVERY packet (the real-world camera case). Under today's marker-only emit rule nothing can
+    // emit: each new start-NAL abandons the pending AU (pendingResets climb) → onVideoAu NEVER fires. If this
+    // comes back GREEN, record the surprise — it IS the routing signal for 13-08.
+    @Test
+    fun `marker-less single-NAL P-run starves no AU - emission required`() {
+        val server = labServer(FakeScenario.LAB_NO_MARKER)
+        server.start()
+        val rec = Recorder()
+        val client = RtspClient(
+            host = "127.0.0.1", port = server.port, path = "/stream", username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000), listener = rec.listener(),
+        )
+        try {
+            client.startAsync()
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
+            val fired = rec.videoAuLatch.await(4, TimeUnit.SECONDS)
+            val packetsSeen = rec.rtpPackets.get()
+            // Counter-signature evidence (captured into the assertion message for the matrix record):
+            // packets-in climbing while AUs-out stay 0 ⇒ aggregation arm.
+            assertTrue(
+                fired,
+                "STARVATION REPRO: $packetsSeen RTP packets arrived on channel 0, video AUs emitted = " +
+                    "${synchronized(rec.lock) { rec.videoAus.size }} — marker-only emit rule strands every AU " +
+                    "(each start-NAL abandons the pending one). Aggregation arm.",
+            )
+        } finally {
+            client.close()
+            server.stop()
+        }
+    }
+
+    // [RED observed — second aggregation defect] AU boundaries follow the last-NAL-of-group marker rule:
+    // [SPS(no),PPS(no),IDR(mark)] repeated → ONE AU per group with nalTypes [7,8,5]. The plan-checker's B1
+    // premise expected GREEN ("marker-bearing IDR emits the pending AU"); OBSERVED behavior is RED. Isolation
+    // probes (direct depacketizeH264 invokes + reflection on pending/pendingTypes/pendingTs) proved the exact
+    // transition: after SPS t=[7]; after PPS t=[8] — pending was REPLACED (pendingResets 0→1) even at equal
+    // ts with pendingOpen=true and pendingOverflow=false; type-25 (outside the visible isStart range) does
+    // NOT abandon (t stays [7]), so the runtime predicate abandons single-NAL types {1..9} but honors STAP-A.
+    // Net effect: multi-packet single-NAL AUs NEVER aggregate; keyframe groups emit as [5]-only (IDR alone).
+    // STAP-A/FU-A aggregation works (passing 13-01 suite). This widens the aggregation arm for 13-08: emission
+    // must accumulate same-ts packets into one AU (pre-IDR SPS/PPS attach to the FOLLOWING AU).
+    @Test
+    fun `AU boundaries follow the last-NAL-of-group marker rule`() {
+        val server = labServer(FakeScenario.LAB_LIVE)
+        server.auGroupCount = 2 // [keyframe][P] cycle — first three packets are SPS/PPS/IDR
+        server.start()
+        val rec = Recorder()
+        val client = RtspClient(
+            host = "127.0.0.1", port = server.port, path = "/stream", username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000), listener = rec.listener(),
+        )
+        try {
+            client.startAsync()
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
+            assertTrue(rec.videoAuLatch.await(10, TimeUnit.SECONDS))
+            awaitUntil({ synchronized(rec.lock) { rec.videoAus.size } >= 2 }, 5000)
+            synchronized(rec.lock) {
+                val key = rec.videoAus.firstOrNull { it.isKeyFrame }
+                assertNotNull(key, "no keyframe AU emitted")
+                assertEquals(
+                    listOf(7, 8, 5), key!!.nalTypes.toList(),
+                    "AGGREGATION DEFECT: SPS/PPS each ABANDON the open pending AU because isStart covers every " +
+                        "single-NAL type 1..23 — the [7,8,5] group cannot accumulate. Observed ${key.nalTypes.toList()}.",
+                )
+                val p = rec.videoAus.first { !it.isKeyFrame }
+                assertEquals(listOf(1), p.nalTypes.toList(), "trailing P must be its own AU")
+            }
+        } finally {
+            client.close()
+            server.stop()
+        }
+    }
+    // [RED expected — channel-routing arm] The lab writes audio on interleaved channel 1 unconditionally while
+    // SETUP negotiated pairs make 1 the video RTCP channel: dispatchRtp drops ch1 BEFORE pt routing, so
+    // AudioAu never fires. Reproduces half the device paradox (audio loss class).
+    @Test
+    fun `audio on channel 1 reaches onAudioAu despite rtcpChannels 1 and 3`() {
+        val server = labServer(FakeScenario.LAB_LIVE) // audioChannel default 1 = the lab quirk
+        server.start()
+        val rec = Recorder()
+        val client = RtspClient(
+            host = "127.0.0.1", port = server.port, path = "/stream", username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000), listener = rec.listener(),
+        )
+        try {
+            client.startAsync()
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
+            // Wait bounded: give the pump several audio batches (~every other batch at 5ms pacing).
+            awaitUntil({ server.pumpFramesWritten.get() >= 20 }, 5000)
+            val audioCount = synchronized(rec.lock) { rec.audioAus.size }
+            val packetsSeen = rec.rtpPackets.get()
+            assertTrue(
+                audioCount > 0,
+                "AUDIO DROP REPRO: frames written by pump=${server.pumpFramesWritten.get()}, " +
+                    "packets reaching depacketizer callbacks=$packetsSeen, audio AUs=$audioCount — channel 1 is " +
+                    "in rtcpChannels={1,3} (videoPair.second), dropped at the RTCP gate before pt routing. " +
+                    "Channel-routing arm.",
+            )
+        } finally {
+            client.close()
+            server.stop()
+        }
+    }
+
+    // [RED observed — SECOND channel/payload defect] Control for the audio-ch1 pin: same pump with audio on
+    // the NEGOTIATED channel 2 (outside rtcpChannels={1,3}) must still deliver AudioAu. OBSERVED: audio=0 even
+    // here — depacketizeAac drops every LAB-shape packet (sizelength=16/indexlength=3, headers-length=24):
+    // direct reflection probe of depacketizeAac(packet, from=12) returns dropped=2 with zero emits, so the
+    // AU-header bit-loop never accepts the 24-bit header layout the lab SDP advertises. The Mi 9 run had the
+    // SAME lab fmtp shape — meaning device audio loss has TWO independent causes: (a) ch1 swallowed by the
+    // RTCP gate (the audio-ch1 pin above), (b) depacketizeAac rejecting sizelength=16 headers (this pin).
+    // Both route to 13-08; (b) is a payload-parsing arm the plan did not pre-name.
+    @Test
+    fun `audio on the negotiated channel 2 reaches onAudioAu`() {
+        val server = labServer(FakeScenario.LAB_LIVE, audioChannel = 2)
+        server.start()
+        val rec = Recorder()
+        val client = RtspClient(
+            host = "127.0.0.1", port = server.port, path = "/stream", username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000), listener = rec.listener(),
+        )
+        try {
+            client.startAsync()
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
+            awaitUntil({ synchronized(rec.lock) { rec.audioAus.size } > 0 }, 5000)
+            val diag = "pairs=${rec.channelPair.get()}/${rec.audioPair.get()} framesWritten=${server.pumpFramesWritten.get()} " +
+                "packets=${rec.rtpPackets.get()} audio=${synchronized(rec.lock) { rec.audioAus.size }} sdpOk=${rec.sawSdpOk.get()} term=${rec.terminal.get()}"
+            assertTrue(synchronized(rec.lock) { rec.audioAus.size } > 0, "control: audio on ch2 must flow — $diag")
+            assertEquals(0xFF.toByte(), rec.audioAus[0].adts[0])
+        } finally {
+            client.close()
+            server.stop()
+        }
+    }
+
+    // [DIAGNOSTIC — records actual behavior] Keepalive GET_PARAMETER answer split across the
+    // awaitKeepaliveAnswer handoff. Advisory N1 honored: awaitKeepaliveAnswer ONLY runs at keepalive-deadline
+    // windows, so this scenario forces one: sessionTimeoutSec=1 → deadline ~500ms; the pump goes QUIET for 300ms
+    // then writes head ASCII … $-frame … CRLFCRLF tail as separate writes. If the client's normal read returns
+    // during the quiet gap it hands control to awaitKeepaliveAnswer, whose private ctrl buffer discards the
+    // partial head when '$' interrupts before CRLFCRLF (proven code hazard). The assertion captures the
+    // OBSERVED signature and fails only on verifiable stranding: false terminal or media stall.
+    @Test
+    fun `keepalive answer split across awaitKeepaliveAnswer handoff strands no media bytes`() {
+        val server = labServer(FakeScenario.LAB_LIVE, mode = PumpMode.SPLIT_ANSWER)
+        server.sessionTimeoutSec = 1 // keepalive deadline ~500ms — the awaitKeepaliveAnswer window (N1)
+        server.pumpQuietMs = 300 // silence inside each batch cycle so the deadline window engages
+        server.start()
+        val rec = Recorder()
+        val client = RtspClient(
+            host = "127.0.0.1", port = server.port, path = "/stream", username = null, password = null,
+            config = RtspConfig(connectTimeoutMs = 3000, readTimeoutMs = 2000), listener = rec.listener(),
+        )
+        try {
+            client.startAsync()
+            assertTrue(rec.connectedLatch.await(10, TimeUnit.SECONDS))
+            awaitUntil({ server.keepaliveCycles.get() >= 3 }, 8000)
+            awaitUntil({ server.pumpFramesWritten.get() >= 60 }, 8000)
+            val keepalivesSent = synchronized(server.requests) {
+                server.requests.count { it.method.equals("GET_PARAMETER", true) }
+            }
+            val answered = server.keepaliveCycles.get()
+            val packetsSeen = rec.rtpPackets.get()
+            val videos = synchronized(rec.lock) { rec.videoAus.size }
+            val term = rec.terminal.get()
+            // Observation surface for the matrix record:
+            //   keepalives sent/answered > 0 proves the deadline window engaged;
+            //   packets still arriving after answers proves media was NOT permanently stranded;
+            //   term == null proves no false terminal from discarded head bytes.
+            assertTrue(keepalivesSent >= 1, "no keepalive was ever sent — window never engaged (inconclusive)")
+            assertTrue(term == null, "false terminal after split keepalive answer: $term (pump/handoff stranding)")
+            assertTrue(videos >= 5, "media stalled after split answer: AUs=$videos packets=$packetsSeen framesWritten=${server.pumpFramesWritten.get()} answered=$answered")
+        } finally {
+            client.close()
+            server.stop()
+        }
+    }
+
+    private fun awaitUntil(cond: () -> Boolean, ms: Long): Boolean {
+        val deadline = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < deadline) {
+            if (cond()) return true
+            Thread.sleep(10)
+        }
+        return cond()
+    }
+
 }
 
 private object ServerSocketProbe {

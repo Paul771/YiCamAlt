@@ -69,45 +69,61 @@ object RtpTestFixtures {
     fun nalP(seed: Int) = byteArrayOf(0x41.toByte()) + ByteArray(12) { (it xor seed).toByte() }
 
     // The lab groups NALs into AUs as [SPS,PPS,IDR] for keyframes plus trailing single-NAL P AUs; index parity
-    // reproduces the capture layout (even group = keyframe, odd = one P AU).
+    // reproduces the capture layout (even group = keyframe, odd = one P AU). Bodies are SYNTH bytes.
     fun labAuGroups(groupCount: Int): List<List<ByteArray>> = (0 until groupCount).map { g ->
         if (g % 2 == 0) listOf(NAL_SPS, NAL_PPS, nalIdr(g)) else listOf(nalP(g))
     }
 
     // Channel-0 $-frames for `groups`, one NAL per RTP packet, marker EXACT (last NAL of each AU only — the
     // verified lab shape that EMITS today) or NONE (starvation shape: no marker bit anywhere). Timestamps advance
-    // once per AU (ts += 6000 at 90 kHz = 15 fps), seq monotonic across packets — pump() semantics.
+    // once per AU (ts += 6000 at 90 kHz = 15 fps), seq monotonic across packets — pump() semantics. Every
+    // packet of one AU shares its timestamp (the depacketizer stamps pendingTs from the FIRST packet; a mid-AU
+    // ts change would make the next start-NAL abandon it — the lab never does that).
     fun labVideoFrames(
         groups: List<List<ByteArray>>,
         markerMode: LabMarkerMode,
         seqStart: Int = 0,
         tsStart: Long = 0L,
+    ): List<ByteArray> =
+        labVideoPackets(groups, markerMode, seqStart, tsStart).map { interleaved(0, it) }
+
+    fun labVideoPackets(
+        groups: List<List<ByteArray>>,
+        markerMode: LabMarkerMode,
+        seqStart: Int = 0,
+        tsStart: Long = 0L,
     ): List<ByteArray> {
-        val frames = ArrayList<ByteArray>()
+        val packets = ArrayList<ByteArray>()
         var seq = seqStart
         var ts = tsStart
         for (au in groups) {
             val markerNeeded = au.size - 1
+            val auTs = ts
             au.forEachIndexed { j, nal ->
                 val marker = markerMode == LabMarkerMode.EXACT && j == markerNeeded
-                frames += interleaved(0, rtp(96, seq and 0xFFFF, ts, marker, nal))
+                packets += rtp(96, seq and 0xFFFF, auTs, marker, nal)
                 seq++
             }
             ts += 6000L
         }
-        return frames
+        return packets
     }
 
-    // Audio packet in the LAB fmtp shape: sizelength=16, indexlength=3 → AU-header is 19 bits left-aligned in
-    // 24 bits (3 bytes); headers-length field stays 16 bits (=2 bytes count*8). pt=97.
-    fun aacHbrPacket(seq: Int, ts: Long, auSize: Int = 12): ByteArray {
-        val hdrBits = ((auSize shl 3) or 0) // 16-bit size + 3-bit index = 19 bits
+    // AAC-hbr raw packet (no $ wrapper) in the LAB fmtp shape: sizelength=16, indexlength=3 → the 19-bit AU
+    // header = size(16 bits) | index(3 bits), MSB-first across three bytes after the 2-byte headers-length
+    // field (0x0018 = 24). depacketizeAac bitAt()s from absolute bit offset (from+2)*8. pt=97.
+    fun aacHbrRaw(seq: Int, ts: Long, auSize: Int = 12): ByteArray {
+        val hdrBits = (auSize shl 3) or 0 // 16-bit size then 3-bit index = 19 bits total
         val header = byteArrayOf(
             0x00, 0x18, // AU-headers-length = 24 bits
             (hdrBits shr 16).toByte(), (hdrBits shr 8).toByte(), hdrBits.toByte(),
         )
         return rtp(97, seq, ts, true, header + ByteArray(auSize) { (it + 3).toByte() })
     }
+
+    // Audio packet in the LAB fmtp shape: sizelength=16, indexlength=3 → 19-bit AU header left-aligned into
+    // headers-length = 24 bits (the parser consumes ceil((sizeLength+indexLength)/8) bytes per header). pt=97.
+    fun aacHbrPacket(seq: Int, ts: Long, auSize: Int = 12): ByteArray = aacHbrRaw(seq, ts, auSize)
 
     // ASCII keepalive answer used by the mixed/split segment pumps (CSeq matches what the client sent).
     fun keepaliveAnswer(cseq: Int): ByteArray =

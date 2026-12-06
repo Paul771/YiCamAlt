@@ -165,17 +165,25 @@ class FakeRtspServer(
     var auGroupCount: Int = 24
     /** Sleep between pump batches; tests compress to 5-10ms (lab real pacing is 66ms). */
     var pumpIntervalMs: Long = 8L
+    /** SPLIT_ANSWER only: silence before each answer so the client's read times out at the keepalive deadline
+     *  and awaitKeepaliveAnswer engages (advisory N1 — the window is otherwise unreachable while media flows). */
+    var pumpQuietMs: Long = 0L
+    /** Count of keepalive answers embedded into segments so far (diagnostic evidence). */
+    val keepaliveCycles = AtomicInteger(0)
     /** Interleaved channel audio frames go on — the lab quirk writes ch1 unconditionally. */
     var audioChannel: Int = 1
     /** Marker policy; normally derived from the scenario (LAB_LIVE=EXACT, LAB_NO_MARKER=NONE). */
     var markerMode: LabMarkerMode = LabMarkerMode.EXACT
-    /** CSeq stamped into keepalive answers for MIXED_SEGMENT / SPLIT_ANSWER (must match the client's request). */
+    /** CSeq stamped into keepalive answers for MIXED_SEGMENT / SPLIT_ANSWER. -1 = auto: the pump answers the
+     *  most recent GET_PARAMETER/OPTIONS request seen by this connection's handler (device-faithful timing). */
     @Volatile var keepaliveCseq: Int = -1
     /** Bytes of the most recent write() — coalescing evidence for the deterministic read test. */
     @Volatile var lastWriteSize: Int = 0
         private set
     val pumpFramesWritten = AtomicInteger(0)
     val pumpBatchesWritten = AtomicInteger(0)
+    /** Total $-frame bytes the pump has written (feedBytes lower bound for the coalescing pin). */
+    val pumpMediaBytes = java.util.concurrent.atomic.AtomicLong(0)
     // END_BLOCK_LAB_PUMP_KNOBS
 
     val baseUrl: String get() = "rtsp://127.0.0.1:$port/stream"
@@ -297,6 +305,10 @@ class FakeRtspServer(
             val output = socket.getOutputStream()
             var streaming = false
             var droppedOnce = false
+            // Last keepalive CSeq seen on this connection — the LAB_* pump embeds the answer INSIDE its media
+            // batches (MIXED_SEGMENT / SPLIT_ANSWER), which is what the device stream actually did: the client's
+            // own readResponse byte-loop never sees a bare ASCII answer racing with $-frames.
+            var lastKeepaliveCseq = -1
             while (running && !socket.isClosed) {
                 if (scenario == FakeScenario.DROP_MID_STREAM && streaming && !droppedOnce) {
                     // Simulate the camera vanishing mid-session without TEARDOWN.
@@ -327,8 +339,22 @@ class FakeRtspServer(
                 if (scenario == FakeScenario.SILENT_AFTER_PLAY && streaming) continue // never answer again
                 val isKeepaliveAfterPlay = playDone &&
                     (method.equals("GET_PARAMETER", true) || method.equals("OPTIONS", true))
-                respond(output, method, uri, headers, cseq, isKeepaliveAfterPlay, connAuthedLocal, connStaleIssued) { connStaleIssued = it }
-                output.flush()
+                // Capture BEFORE responding: the LAB pump answers keepalives inside its own media segments, and
+                // the client may fire the next deadline while this handler is still in readRequest — a supplier
+                // updated after respond() would lose that CSeq forever.
+                if (isKeepaliveAfterPlay && cseq != null) lastKeepaliveCseq = cseq
+                if (scenario == FakeScenario.LAB_LIVE || scenario == FakeScenario.LAB_NO_MARKER) {
+                    // LAB mode answers post-PLAY keepalives ONLY through the media pump (mixed/split segments),
+                    // never as a standalone response — faithful to the device race and required by SPLIT_ANSWER.
+                    val answeredInline = isKeepaliveAfterPlay &&
+                        (pumpMode == PumpMode.MIXED_SEGMENT || pumpMode == PumpMode.SPLIT_ANSWER)
+                    respond(output, method, uri, headers, cseq, false, connAuthedLocal, connStaleIssued) { connStaleIssued = it }
+                    output.flush()
+                    if (!answeredInline) { /* handshake OPTIONS answered inline above; nothing else */ }
+                } else {
+                    respond(output, method, uri, headers, cseq, isKeepaliveAfterPlay, connAuthedLocal, connStaleIssued) { connStaleIssued = it }
+                    output.flush()
+                }
                 if (method.equals("PLAY", ignoreCase = true)) {
                     streaming = true
                     playDone = true
@@ -337,7 +363,7 @@ class FakeRtspServer(
                         output.flush()
                     }
                     if (scenario == FakeScenario.LAB_LIVE || scenario == FakeScenario.LAB_NO_MARKER) {
-                        startLabPump(output, socket)
+                        startLabPump(output, socket) { if (keepaliveCseq >= 0) keepaliveCseq else lastKeepaliveCseq }
                     }
                     if (scenario == FakeScenario.SILENT_AFTER_PLAY) {
                         // Keep the socket open but silent: close() must still finish bounded.
@@ -360,7 +386,7 @@ class FakeRtspServer(
     // SPLIT_FRAMES writes one frame in halves with a flush between to force reads straddling frame boundaries;
     // MIXED_SEGMENT appends a keepalive answer INSIDE a media segment; SPLIT_ANSWER writes the ASCII head, then
     // a $-frame, then the CRLFCRLF tail as separate writes — the awaitKeepaliveAnswer private-ctrl hazard.
-    private fun startLabPump(output: java.io.OutputStream, socket: Socket) {
+    private fun startLabPump(output: java.io.OutputStream, socket: Socket, cseqSupplier: () -> Int = { keepaliveCseq }) {
         val mode = if (scenario == FakeScenario.LAB_NO_MARKER) LabMarkerMode.NONE else markerMode
         val groups = RtpTestFixtures.labAuGroups(auGroupCount.coerceAtLeast(4))
         val t = Thread({
@@ -370,6 +396,8 @@ class FakeRtspServer(
             var tsA = 0L
             var cycle = 0
             fun nextVideoBatch(groupSubset: List<List<ByteArray>> = groups): List<ByteArray> {
+                // labVideoFrames already wraps each packet in its own $-frame (one NAL per packet — the lab
+                // shape). Do NOT double-wrap.
                 val frames = RtpTestFixtures.labVideoFrames(groupSubset, mode, seqV, tsV)
                 seqV = (seqV + groupSubset.sumOf { it.size }) and 0xFFFF
                 tsV += 6000L * groupSubset.size
@@ -382,7 +410,7 @@ class FakeRtspServer(
                         PumpMode.BATCHES -> {
                             val batch = ArrayList(nextVideoBatch())
                             if (cycle % 2 == 0) {
-                                batch += RtpTestFixtures.interleaved(audioChannel, RtpTestFixtures.aacHbrPacket(seqA, tsA))
+                                batch += RtpTestFixtures.interleaved(audioChannel, RtpTestFixtures.aacHbrRaw(seqA, tsA))
                                 seqA++; tsA += 1024
                             }
                             writeBatch(output, batch)
@@ -394,7 +422,7 @@ class FakeRtspServer(
                                 writeRaw(output, f.copyOfRange(f.size / 2, f.size))
                             }
                             if (cycle % 2 == 0) {
-                                writeRaw(output, RtpTestFixtures.interleaved(audioChannel, RtpTestFixtures.aacHbrPacket(seqA, tsA)))
+                                writeRaw(output, RtpTestFixtures.interleaved(audioChannel, RtpTestFixtures.aacHbrRaw(seqA, tsA)))
                                 seqA++; tsA += 1024
                             }
                             pumpBatchesWritten.incrementAndGet()
@@ -403,20 +431,26 @@ class FakeRtspServer(
                             val seg = ByteArrayOutputStream()
                             val frames = nextVideoBatch()
                             frames.take(2).forEach { seg.write(it) }
-                            if (keepaliveCseq >= 0) seg.write(RtpTestFixtures.keepaliveAnswer(keepaliveCseq))
+                            val kaCseq = cseqSupplier()
+                            if (kaCseq >= 0 && kaCseq != lastAnsweredCseq.get()) { seg.write(RtpTestFixtures.keepaliveAnswer(kaCseq)); markKeepaliveAnswered(kaCseq); keepaliveCycles.incrementAndGet() }
                             frames.drop(2).forEach { seg.write(it) }
                             writeRaw(output, seg.toByteArray())
                             pumpBatchesWritten.incrementAndGet()
                         }
                         PumpMode.SPLIT_ANSWER -> {
-                            if (keepaliveCseq >= 0) {
-                                // Hazard replay: partial ASCII head … $-frame … CRLFCRLF tail (three writes).
-                                val ans = RtpTestFixtures.keepaliveAnswer(keepaliveCseq)
+                            val kaCseq = cseqSupplier()
+                            if (kaCseq >= 0 && kaCseq != lastAnsweredCseq.get()) {
+                                // Hazard replay: quiet window (client read times out at the keepalive deadline
+                                // → awaitKeepaliveAnswer engages), then partial ASCII head … $-frame … tail.
+                                if (pumpQuietMs > 0) runCatching { Thread.sleep(pumpQuietMs) }
+                                val ans = RtpTestFixtures.keepaliveAnswer(kaCseq)
                                 val split = "RTSP/1.0 200 OK\r\n".length
                                 writeRaw(output, ans.copyOfRange(0, split))
                                 val oneFrame = nextVideoBatch(listOf(groups[cycle % groups.size]))
                                 writeRaw(output, oneFrame[0])
                                 writeRaw(output, ans.copyOfRange(split, ans.size))
+                                markKeepaliveAnswered(kaCseq)
+                                keepaliveCycles.incrementAndGet()
                             } else {
                                 writeBatch(output, ArrayList(nextVideoBatch()))
                             }
@@ -433,6 +467,18 @@ class FakeRtspServer(
         t.start()
     }
 
+    // Pump-mode helper: tests read this to learn a keepalive was answered inside a media segment.
+    private var lastAnsweredCseq = AtomicInteger(-1)
+    fun awaitKeepaliveAnswered(cseq: Int, ms: Long): Boolean {
+        val deadline = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < deadline) {
+            if (lastAnsweredCseq.get() == cseq) return true
+            runCatching { Thread.sleep(5) }
+        }
+        return false
+    }
+    private fun markKeepaliveAnswered(cseq: Int) { lastAnsweredCseq.set(cseq) }
+
     private fun writeBatch(output: java.io.OutputStream, frames: List<ByteArray>) {
         val seg = ByteArrayOutputStream()
         frames.forEach { seg.write(it) }
@@ -444,6 +490,7 @@ class FakeRtspServer(
         output.write(bytes)
         output.flush()
         lastWriteSize = bytes.size
+        pumpMediaBytes.addAndGet(bytes.size.toLong())
     }
     // END_BLOCK_LAB_PUMP
 
