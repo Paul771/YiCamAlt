@@ -1,5 +1,5 @@
 // FILE: RtspCameraLinkTest.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: JVM sink-contract tests for RtspCameraLink against the loopback FakeRtspServer (plan 13-02 Task 2,
 //     RTSP-02 / RESEARCH Q6 mapping table).
@@ -40,7 +40,10 @@ import java.util.concurrent.atomic.AtomicReference
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 2: GAP-1 matrix pin — link reaches Streaming on the continuous
+//   LAST_CHANGE: v0.3.0 - GSD plan 13-08 Task 3 (evidence re-run, no rewrite): the start/close x20 thread-leak
+//     soak re-executed AFTER the GAP-1 fix — zero rtsp-* threads leaked (7/7 green under --rerun-tasks);
+//     lab-shape Streaming pin now rides the corrected ts-grouping aggregation rule.
+//   PREVIOUS: v0.2.0 - GSD plan 13-07 Task 2: GAP-1 matrix pin — link reaches Streaming on the continuous
 //     lab-shape pump (GREEN expected today; its pass sharpens the device paradox).
 //   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 2 (RED): written before RtspCameraLink exists.
 // END_CHANGE_SUMMARY
