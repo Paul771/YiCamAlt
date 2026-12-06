@@ -65,7 +65,7 @@ completed: 2026-12-06
 | Task 1: AU-close rule rewrite + AAC sl=16 parser fix (aggregation arm NAMED+WIDER) | DONE | `1a87b9c` (test RED re-pin) → `08851d4` (feat GREEN, incl. fixture left-align fix) |
 | Task 2: Pump/handoff arm SKIPPED (13-07 elimination: benign) + channel-policy re-pin PRE-DECIDED | DONE | `fb17886` (test re-pin + FakeRtspServer anchors) |
 | Task 3: Full gate + soak re-run + evidence staging | DONE | `ff443da` (soak evidence) + `be86553` (contract SCOPE wording delta) |
-| Plan metadata (this SUMMARY + STATE/ROADMAP) | DONE | `1843e5a` (SUMMARY) + `11e0a39` (STATE/ROADMAP) |
+| Plan metadata (this SUMMARY + STATE/ROADMAP) | DONE | `1843e5a` / `23c8123` (SUMMARY) + `11e0a39` (STATE/ROADMAP) |
 
 ## Arms Applied / Skipped (per 13-07 evidence routing)
 
@@ -166,8 +166,10 @@ None - no external service configuration required.
 - 13-09 Task 4: consume BOTH doc deltas above (verification-plan.xml evidence lines + development-plan.xml M-RTSP-LINK SCOPE wording) plus the §2.5 advisory-notes update, then device re-UAT DV-13-02…10. Audio should now survive re-UAT: both loss causes (parser + lab channel) are addressed on their respective sides.
 - Residual known limitation (documented, not blocking): a trailing marker-less AU at stream end emits only when the next ts boundary arrives — fine for live streams, irrelevant to the Streaming latch.
 
+Plan metadata: `1843e5a` + `23c8123` (docs)
+
 ## Self-Check: PASSED
-- All six modified files exist on disk; `git log --oneline b6dad44..HEAD` shows seven commits tagged 13-08 (test→feat→test→test→docs→docs→metadata sequence)
+- All six modified files exist on disk; `git log --oneline b6dad44..HEAD` shows eight commits tagged 13-08 (test→feat→test→test→docs→docs→metadata sequence)
 - Scope gate: `git diff --name-only b6dad44..HEAD` contains only app/src/{main,test}/java/com/yicamalt/rtsp/* (verified empty otherwise)
 - Acceptance criteria re-ran: Task 1 (zero video REDs, golden suites green, fuzz double-run identical), Task 2 (full rtsp+live green, no pt-first reorder — gate block unchanged in diff), Task 3 (full gate + APK, counts recorded, evidence listed verbatim)
 - GRACE anchors: VERSION + CHANGE_SUMMARY bumped in all touched files; START_BLOCK_H264_AGGREGATION / START_BLOCK_AAC_ADTS / START_BLOCK_GAP1_MATRIX / START_BLOCK_FUZZ_CHUNK_BOUNDARY pairs intact; tmp-nettest/ scratch never committed (git status clean except untracked tmp-nettest/)
