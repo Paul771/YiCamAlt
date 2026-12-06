@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-07-PLAN.md
-last_updated: "2026-12-06T10:52:47.317Z"
+stopped_at: Completed 13-08-PLAN.md
+last_updated: "2026-12-06T15:33:22.317Z"
 last_activity: 2026-12-06
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 27
-  completed_plans: 24
+  completed_plans: 25
   percent: 71
 ---
 
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 2 of 9
+Plan: 3 of 9
 Status: Ready to execute
 Last activity: 2026-12-06
 
-Progress: [█████████░] 89%
+Progress: [█████████░] 93%
 
 ## Performance Metrics
 
@@ -68,6 +68,7 @@ Progress: [█████████░] 89%
 | Phase 13 PP04 | 47min | 3 tasks | 23 files |
 | Phase 13 P05 | 35min | 2 tasks | 9 files |
 | Phase 13 P07 | 2h 31m | 3 tasks | 5 files |
+| Phase 13 P08 | 3h 15m | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -115,6 +116,7 @@ CameraListViewModelTest merge suites ride an open-class repository flow-double i
 - [Phase 13]: RTSP live UX gates derive from the credentials port transport (isRtsp), never from the deviceId string shape; AuthFailed emits EditSourceRequested once per transition edge (RTSP only) and AppShell hosts the 13-04 edit dialog over the live screen (D-11 repair path).
 - [Phase 13]: PROTOCOL(404) stays NETWORK-class retries with the URL hint riding Exhausted/Fatal messages (Q6 open-question 3 closed); settings refusals are toast-on-attempt, talk hidden, archive HIDDEN via untouched ArchiveSupport - three refusal shapes by affordance cost (D-12).
 - [Phase 13]: [Phase 13]: 13-07 GAP-1 matrix (TEST-ONLY): aggregation arm confirmed WIDER than plan calibration — same-ts multi-NAL single-packet groups abandon too (not only marker-less runs), so 13-08 must accumulate same-ts packets into one AU; audio loss has TWO causes (ch1 RTCP-gate swallow + depacketizeAac rejects sizelength=16 headers outright); awaitKeepaliveAnswer split-answer observed benign at this seam.
+- [Phase 13]: 13-08 GAP-1 fix (GREEN inversion of the 13-07 matrix): AU-boundary rule is now marker OR payload-ts-change close with same-ts accumulation (pre-IDR SPS/PPS attach forward; abandon only for same-ts FU-A restarts / incomplete chains crossing ts); depacketizeAac byte-aligned RFC 3640 header iteration accepts lab sl=16/il=3; audio-ch1 row re-pinned as SETUP-channel-authority drop+count (no pt-first reorder, lab quirk fixed at source in 13-09). — 13-08 GAP-1 fix (GREEN inversion of the 13-07 matrix): AU-boundary rule is now marker OR payload-ts-change close with same-ts accumulation (pre-IDR SPS/PPS attach forward; abandon only for same-ts FU-A restarts / incomplete chains crossing ts); depacketizeAac byte-aligned RFC 3640 header iteration accepts lab sl=16/il=3; audio-ch1 row re-pinned as SETUP-channel-authority drop+count (no pt-first reorder, lab quirk fixed at source in 13-09).
 
 ### Pending Todos
 
@@ -139,8 +141,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-06T10:52:29.186Z
-Stopped at: Completed 13-07-PLAN.md
+Last session: 2026-12-06T15:33:22.301Z
+Stopped at: Completed 13-08-PLAN.md
 Resume file: None
 
 ## Operator Next Steps

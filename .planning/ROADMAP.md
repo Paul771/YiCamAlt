@@ -225,7 +225,7 @@ Plans:
 
 **Wave 8** *(blocked on 13-07)*
 
-- [ ] 13-08-PLAN.md — GAP-1 fix: AU-close rule (ts-change closes marker-less AUs, truncation invariant kept), channel/RTCP routing + keepalive-handoff corrections per 13-07 evidence; full rtsp+live gate green
+- [x] 13-08-PLAN.md — GAP-1 fix: AU-close rule (ts-change closes marker-less AUs, truncation invariant kept), channel/RTCP routing + keepalive-handoff corrections per 13-07 evidence; full rtsp+live gate green
 
 **Wave 9** *(blocked on 13-08; device checkpoint)*
 
@@ -263,7 +263,7 @@ Plans:
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 13. RTSP-источники (вариант A) | v1.1 | 6/9 | In Progress|  |
+| 13. RTSP-источники (вариант A) | v1.1 | 7/9 | In Progress|  |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
 ## Coverage
