@@ -62,10 +62,10 @@ completed: 2026-12-06
 
 | Task | Status | Commit(s) |
 |------|--------|-----------|
-| Task 1: AU-close rule rewrite + AAC sl=16 parser fix (aggregation arm NAMED+WIDER) | DONE | `1a87b9c` (test RED re-pin) → `08851d4` (feat GREEN) |
-| Task 2: Pump/handoff arm SKIPPED (13-07 elimination: benign) + channel-policy re-pin PRE-DECIDED | DONE | `fb17886` (test re-pin) + `e1d56bf` (FakeRtspServer anchors) |
-| Task 3: Full gate + soak re-run + evidence staging | DONE | `ff443da` (soak evidence) + `be86553` (contract SCOPE wording) |
-| Plan metadata (this SUMMARY + STATE/ROADMAP) | DONE | (next commit) |
+| Task 1: AU-close rule rewrite + AAC sl=16 parser fix (aggregation arm NAMED+WIDER) | DONE | `1a87b9c` (test RED re-pin) → `08851d4` (feat GREEN, incl. fixture left-align fix) |
+| Task 2: Pump/handoff arm SKIPPED (13-07 elimination: benign) + channel-policy re-pin PRE-DECIDED | DONE | `fb17886` (test re-pin + FakeRtspServer anchors) |
+| Task 3: Full gate + soak re-run + evidence staging | DONE | `ff443da` (soak evidence) + `be86553` (contract SCOPE wording delta) |
+| Plan metadata (this SUMMARY + STATE/ROADMAP) | DONE | `1843e5a` (SUMMARY) + `11e0a39` (STATE/ROADMAP) |
 
 ## Arms Applied / Skipped (per 13-07 evidence routing)
 
@@ -137,9 +137,9 @@ Also worth syncing while in the file: `docs/knowledge-graph.xml` needs NO edge c
 - **Found during:** Task 2 (full-package run)
 - **Issue:** the 13-07 pin asserted `audioAus > 0` despite rtcpChannels={1,3} — but the checker's W4 pre-decision (kept per orchestrator instruction) makes SETUP channels authoritative, i.e. ch1 MUST drop. The plan anticipated exactly this ("on the quirky shape it counts rtcpDropped without corrupting video emission").
 - **Fix:** row renamed/re-pinned as the channel-authority invariant (drop+count via dp stats reflection seam, video uncorrupted); no production change, no pt-first reorder
-- **Files modified:** RtspClientTest.kt (v0.4.0)
-- **Verification:** 66/66 rtsp green; gate #4 (channel-authority grep) passes — rtcpChannels gate still precedes pt routing
-- **Committed in:** `fb17886`
+- **Files modified:** RtspClientTest.kt (v0.4.0), FakeRtspServer.kt (v0.3.0 knob docs)
+- **Verification:** 66/66 rtsp green; gate #4 (channel-authority grep) passes — rtcpChannels gate block unchanged in diff
+- **Committed in:** `fb17886`, `e1d56bf`
 
 **3. [Rule 2 - Environment trap] Gradle daemon served stale transformed classes during iterative debugging**
 - **Found during:** Task 1 (production edits invisible to test runs; extensive bytecode forensics)
@@ -167,7 +167,7 @@ None - no external service configuration required.
 - Residual known limitation (documented, not blocking): a trailing marker-less AU at stream end emits only when the next ts boundary arrives — fine for live streams, irrelevant to the Streaming latch.
 
 ## Self-Check: PASSED
-- All six modified files exist on disk; `git log --oneline b6dad44..HEAD` shows five commits tagged 13-08 (test→feat→test→test→docs sequence)
+- All six modified files exist on disk; `git log --oneline b6dad44..HEAD` shows seven commits tagged 13-08 (test→feat→test→test→docs→docs→metadata sequence)
 - Scope gate: `git diff --name-only b6dad44..HEAD` contains only app/src/{main,test}/java/com/yicamalt/rtsp/* (verified empty otherwise)
 - Acceptance criteria re-ran: Task 1 (zero video REDs, golden suites green, fuzz double-run identical), Task 2 (full rtsp+live green, no pt-first reorder — gate block unchanged in diff), Task 3 (full gate + APK, counts recorded, evidence listed verbatim)
 - GRACE anchors: VERSION + CHANGE_SUMMARY bumped in all touched files; START_BLOCK_H264_AGGREGATION / START_BLOCK_AAC_ADTS / START_BLOCK_GAP1_MATRIX / START_BLOCK_FUZZ_CHUNK_BOUNDARY pairs intact; tmp-nettest/ scratch never committed (git status clean except untracked tmp-nettest/)
