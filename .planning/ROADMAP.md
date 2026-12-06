@@ -192,7 +192,7 @@ Plans:
   3. RTSP-источники переживают refresh облачных камер и logout/login — отдельная таблица Room, неразрушающая миграция
   4. RTSP-камера делает снапшоты и участвует в grid; неподдерживаемые для неё возможности (PTZ, архив, talk-back) дают понятный отказ вместо сломанного экрана
 
-**Plans**: 6 plans (Planned 2026-12-04)
+**Plans**: 9 plans (6 executed + 3 gap-closure planned 2026-12-06)
 
 Plans:
 **Wave 1**
@@ -218,6 +218,18 @@ Plans:
 **Wave 6** *(blocked on Wave 5 completion; blocking device checkpoint)*
 
 - [ ] 13-06-PLAN.md — GRACE docs sync (M-RTSP-LINK/M-RTSP-SOURCES, V-M-RTSP-*) + full :app:testDebugUnitTest :app:assembleDebug gate + `13-DEVICE-VERIFICATION.md` DV-13-01…10 Mi 9 UAT (RTSP-01…04)
+
+**Wave 7** *(gap closure — GAP-1 from 13-DEVICE-VERIFICATION.md §2.5)*
+
+- [ ] 13-07-PLAN.md — GAP-1 diagnostic-first repro: FakeRtspServer lab-style continuous $-frame pump, end-to-end socket AU-emission + Streaming tests, RtpDepacketizer fuzz chunk-boundary suite (expected RED localizing the root cause)
+
+**Wave 8** *(blocked on 13-07)*
+
+- [ ] 13-08-PLAN.md — GAP-1 fix: AU-close rule (ts-change closes marker-less AUs, truncation invariant kept), channel/RTCP routing + keepalive-handoff corrections per 13-07 evidence; full rtsp+live gate green
+
+**Wave 9** *(blocked on 13-08; device checkpoint)*
+
+- [ ] 13-09-PLAN.md — Device re-UAT: lab server digest-auth mode (wrong-password negative), rebuild/deploy APK, DV-13-01…08 drills via adb filled into 13-DEVICE-VERIFICATION.md, verification-plan.xml gap-fix evidence, human sign-off checkpoint
 
 **UI hint**: yes
 
