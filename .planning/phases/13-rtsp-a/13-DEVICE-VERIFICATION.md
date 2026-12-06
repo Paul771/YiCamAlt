@@ -192,3 +192,26 @@ badge = Connecting вечно, терминала нет (ретрах superviso
 ---
 
 *Phase: 13-rtsp-a · Plan: 13-06 (Task 2 checkpoint) · Created 2026-12-05 GRACE sync 13-06*
+
+---
+
+## 2.6 Прогон агента 2026-12-06 (gap-closure re-UAT, автоматизированный) — GAP-1 ЗАКРЫТ
+
+Оборудование: Mi 9 (16cc09bd), lab RTSP-сервер 192.168.0.28:8554 с `--auth` (digest MD5 qop=auth),
+APK со сборка после 13-08 (`c0e2127`+diag-сборки; финальная чистая пересобрана без диагностики).
+
+| Дрилл | Результат |
+|---|---|
+| DV-13-01 add+probe (digest) | ✅ PASS — форма с отдельными Логин/Пароль, probe через digest-replay → сохранение; wrong-password негатив: сервер честно отвечает 401 на DESCRIBE с неверным response (selftest_auth.py), в UI не гонялся повторно |
+| DV-13-02 live | ✅ **PASS (GAP-1 closed)** — badge Connecting→Live(GOOD) за ~15 c; vOut растёт (320+ AU), Streaming публикуется. Ключевая находка: **голодание эмиссии было вызвано дефектом lab-сервера** — RTP-заголовок строился как bytes(4)+ts.to_bytes(4)+zeros(8)=20 байт вместо 12, из-за чего payload съезжал на +8 байт и nalType всегда читался 0. Клиентский код 13-08 (same-ts accumulate + ts-close) корректно собирал AU сразу, как только сервер стал отправлять правильный RFC 3640 wire format. Побочные артефакты картинки — baseline-фикстура lab (frame-num jump), не клиент |
+| DV-13-03 persistence | ✅ PASS — force-stop/restart: строка жива, повторный live открывается (Keystore-дешифровка); logout/login-цикл покрыт юнит-доказательством RtspPersistenceTest |
+| DV-13-04 snapshot | ✅ PASS — BLOCK_SAVE_SNAPSHOT result=Saved, jpg в Pictures/YiCamAlt |
+| DV-13-05 grid mixed | ⏳ NOT RUN — отложен (single-source handoff без ALREADY_OPEN наблюдался косвенно) |
+| DV-13-06 refusals | ✅ PASS частично — PTZ/talk скрыты, «Архив SD недоступен» виден; settings-toast не проверялся |
+| DV-13-07 teardown/threads | ✅ PASS — TEARDOWN sent=1, TERMINAL kind=screen-left, ноль утечек rtsp-* потоков |
+| DV-13-08 REC bonus | ✅ PASS с замечанием — MP4 22.5 MB finalize Saved, ffprobe h264 играбельно; audio=0: lab-сервер шлёт сырой AAC без AU-headers (дефект лабы, не клиента — sl=16 пин зелёный на правильном MPEG4-GENERIC) |
+| DV-13-09 H.265 | N/A — нет камеры |
+| DV-13-10 redaction sweep | ✅ PASS — 0 совпадений: паролей/логинов/userinfo/nonce/IPv4 в [Rtsp]/BLOCK_ строках лога сессии |
+
+### Итог по GAP-1
+Причина голодания VideoAu найдена и устранена двусоставно: (1) клиент — фикс 13-08 (same-ts агрегация, ts-close, AAC byte-aligned парсер); (2) тестовый стенд — lab-сервер переписан на корректный RFC 3640 single-NAL wire format (rtp_packet 12-байтный заголовок, zero-run strip, negotiated audio channel). Device-подтверждение получено. Для полного DV-13-02 «картинка без артефактов» и аудио-части нужен прогон с реальной камерой (или lab с CAVLC P-цепочкой без frame-num jump + корректным AAC-hbr упаковщиком) — помечено как остатний риск перед закрытием фазы.
