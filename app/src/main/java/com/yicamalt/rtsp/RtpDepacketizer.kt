@@ -5,8 +5,10 @@
 //     H.264 access units and ADTS AAC frames for the live pipeline (RTSP-02).
 //   SCOPE: InterleavedFramer state machine ($ + channel + BE length, control bytes routed separately);
 //     RTP header parse; H.264 single-NAL / STAP-A(24) / FU-A(28) -> VideoAu (AU closes on marker OR payload
-//     ts change, same-ts packets accumulate — plan 13-08 GAP-1 fix); AAC-hbr AU-headers (byte-aligned, any
-//     sizelength/indexlength incl. the lab sl=16/il=3 shape) -> AudioAu
+//     ts change — same-ts packets accumulate into one AU with forward-attach of pre-IDR SPS/PPS; abandon
+//     only for same-ts FU-A restarts and incomplete chains crossing ts — plan 13-08 GAP-1 fix); AAC-hbr
+//     AU-headers (byte-aligned RFC 3640 iteration, any sizelength/indexlength incl. the lab sl=16/il=3
+//     shape) -> AudioAu
 //     with regenerated ADTS header; RTCP-channel drop; reset() for reconnect. No sockets — the caller
 //     (RtspClient, plan 13-02) pumps bytes from its reader thread.
 //   DEPENDS: SdpParser (VideoTrack/AudioTrack descriptors), RtspTypes
