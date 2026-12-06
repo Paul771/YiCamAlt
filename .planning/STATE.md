@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-05-PLAN.md
-last_updated: "2026-12-06T08:19:58.010Z"
-last_activity: 2026-12-06 -- Phase 13 execution started
+stopped_at: Completed 13-07-PLAN.md
+last_updated: "2026-12-06T10:52:47.317Z"
+last_activity: 2026-12-06
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 27
-  completed_plans: 23
+  completed_plans: 24
   percent: 71
 ---
 
@@ -26,11 +26,11 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 1 of 9
-Status: Executing Phase 13
-Last activity: 2026-12-06 -- Phase 13 execution started
+Plan: 2 of 9
+Status: Ready to execute
+Last activity: 2026-12-06
 
-Progress: [██████████] 96%
+Progress: [█████████░] 89%
 
 ## Performance Metrics
 
@@ -67,6 +67,7 @@ Progress: [██████████] 96%
 | Phase 13 P03 | 21min | 2 tasks | 9 files |
 | Phase 13 PP04 | 47min | 3 tasks | 23 files |
 | Phase 13 P05 | 35min | 2 tasks | 9 files |
+| Phase 13 P07 | 2h 31m | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -113,6 +114,7 @@ CameraListViewModelTest merge suites ride an open-class repository flow-double i
 
 - [Phase 13]: RTSP live UX gates derive from the credentials port transport (isRtsp), never from the deviceId string shape; AuthFailed emits EditSourceRequested once per transition edge (RTSP only) and AppShell hosts the 13-04 edit dialog over the live screen (D-11 repair path).
 - [Phase 13]: PROTOCOL(404) stays NETWORK-class retries with the URL hint riding Exhausted/Fatal messages (Q6 open-question 3 closed); settings refusals are toast-on-attempt, talk hidden, archive HIDDEN via untouched ArchiveSupport - three refusal shapes by affordance cost (D-12).
+- [Phase 13]: [Phase 13]: 13-07 GAP-1 matrix (TEST-ONLY): aggregation arm confirmed WIDER than plan calibration — same-ts multi-NAL single-packet groups abandon too (not only marker-less runs), so 13-08 must accumulate same-ts packets into one AU; audio loss has TWO causes (ch1 RTCP-gate swallow + depacketizeAac rejects sizelength=16 headers outright); awaitKeepaliveAnswer split-answer observed benign at this seam.
 
 ### Pending Todos
 
@@ -137,8 +139,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-05T12:53:09.611Z
-Stopped at: Completed 13-05-PLAN.md
+Last session: 2026-12-06T10:52:29.186Z
+Stopped at: Completed 13-07-PLAN.md
 Resume file: None
 
 ## Operator Next Steps
