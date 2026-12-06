@@ -1,5 +1,5 @@
 // FILE: FakeRtspServer.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: Loopback scriptable RTSP/1.0 server for JVM tests of RtspClient (plan 13-02 tracer).
 //   SCOPE: ServerSocket on 127.0.0.1:0; speaks line-based RTSP with digest/basic challenges, serves a fixture
@@ -39,7 +39,11 @@ import java.util.concurrent.atomic.AtomicInteger
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 1: LAB_LIVE / LAB_NO_MARKER scenarios + daemon pump thread
+//   LAST_CHANGE: v0.3.0 - GSD plan 13-08 Task 2: audioChannel knob documented as the correct-vs-quirky
+//     scenario switch for the channel-authority pair (quirky default ch1 mirrors the lab capture; tests pass
+//     audioChannel = negotiated ch2 for the correct-server shape — mirroring what 13-09 fixes in
+//     .rtsp-lab/rtsp_lab_server.py). No behavior change; knobs identical to v0.2.0.
+//   PREVIOUS: v0.2.0 - GSD plan 13-07 Task 1: LAB_LIVE / LAB_NO_MARKER scenarios + daemon pump thread
 //     faithful to the lab capture (per-AU ts grouping, marker policy, audio channel quirk, split writes,
 //     keepalive-answer interleaving modes). NORMAL keeps its one-shot streamBytes behavior untouched.
 //   PREVIOUS: v0.1.0 - GSD plan 13-02 Task 1 (RED): created as the test harness for RtspClient handshake/framing.
@@ -170,7 +174,8 @@ class FakeRtspServer(
     var pumpQuietMs: Long = 0L
     /** Count of keepalive answers embedded into segments so far (diagnostic evidence). */
     val keepaliveCycles = AtomicInteger(0)
-    /** Interleaved channel audio frames go on — the lab quirk writes ch1 unconditionally. */
+    /** Interleaved channel audio frames go on. Scenario pair switch (13-08): default 1 = the lab quirk
+     *  (audio collides with video RTCP ch); tests pass 2 for the correct negotiated-channel server shape. */
     var audioChannel: Int = 1
     /** Marker policy; normally derived from the scenario (LAB_LIVE=EXACT, LAB_NO_MARKER=NONE). */
     var markerMode: LabMarkerMode = LabMarkerMode.EXACT
