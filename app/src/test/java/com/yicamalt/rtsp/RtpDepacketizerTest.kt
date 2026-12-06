@@ -1,12 +1,13 @@
 // FILE: RtpDepacketizerTest.kt
-// VERSION: 0.2.0
+// VERSION: 0.3.0
 // START_MODULE_CONTRACT
 //   PURPOSE: JVM golden tests for the TCP-interleaved RTP reader + H.264 AU aggregator + AAC->ADTS rebuilder
 //     (RTSP-02, plan 13-01 Task 3).
 //   SCOPE: $-framing across chunk splits, single-NAL/STAP-A/FU-A to Annex-B AUs, AAC-hbr ADTS rebuild,
 //     RTCP drop counter, reset() pending discard, oversized-pending cap (T-13-01); plan 13-07 adds the
 //     deterministic fuzz chunk-boundary suite over a golden multi-shape stream (seeded Random, byte-at-a-time,
-//     adversarial mid-$ / mid-CRLFCRLF splits) plus current-marker-rule semantics pins.
+//     adversarial mid-$ / mid-CRLFCRLF splits) plus current-marker-rule semantics pins; plan 13-08 re-pins the
+//     AU-boundary test to ts-change close + same-ts accumulation and adds the AAC sizelength=16 golden pin.
 //   DEPENDS: RtpDepacketizer (com.yicamalt.rtsp)
 //   LINKS: M-RTSP-CORE, V-M-RTSP-CORE
 //   ROLE: TEST
@@ -20,12 +21,15 @@ import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
 // START_MODULE_MAP
-//   RtpDepacketizerTest - eight golden tests + 13-07 fuzz suite (START_BLOCK_FUZZ_CHUNK_BOUNDARY):
-//     goldenStream builder, feedInChunks helper, marker-rule semantics pins; local byte-array packet builders.
+//   RtpDepacketizerTest - golden tests + 13-07 fuzz suite (START_BLOCK_FUZZ_CHUNK_BOUNDARY) re-pinned by
+//     13-08 to the ts-change close rule; aac-hbr sl=16 golden pin; local byte-array packet builders.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 3: seeded fuzz split suite locking feed()'s chunk-boundary
+//   LAST_CHANGE: v0.3.0 - GSD plan 13-08 Task 1 (RED): marker-rule pin RE-PINNED to the GAP-1 fix contract —
+//     same-ts packets accumulate, AU closes on marker OR ts change, abandon survives only for same-ts FU-A
+//     restarts and incomplete chains crossing ts boundaries; new AAC sl=16/il=3 golden test (lab fmtp shape).
+//   PREVIOUS: v0.2.0 - GSD plan 13-07 Task 3: seeded fuzz split suite locking feed()'s chunk-boundary
 //     invariance; explicit CURRENT marker-only emit-rule pin (single-NAL same-ts groups ABANDON — the GAP-1
 //     aggregation defect 13-08 fixes; this suite is where the new ts-grouping rule gets re-pinned either way).
 //   PREVIOUS: v0.1.0 - GSD plan 13-01 Task 3 (RED): failing tests written before RtpDepacketizer exists.
@@ -195,6 +199,43 @@ class RtpDepacketizerTest {
         assertEquals(2, aus2.size)
         assertEquals(15, aus2[0].adts.size) // 7 + 8
         assertEquals(19, aus2[1].adts.size) // 7 + 12
+    }
+
+    // Plan 13-08 Task 1 (payload-parsing arm — 13-07 surprise #5): LAB fmtp shape sizelength=16 /
+    // indexlength=3 → AU-headers-length 24 bits (one header left-aligned into 3 bytes). The old loop bound
+    // `bitPos - headerStart < headersBits` rejected the first header outright (19+24 > 24) → dropped, zero
+    // emits. Correct RFC 3640 iteration: walk ceil((sizeLength+indexLength)/8) bytes per header until the
+    // declared headers region is consumed.
+    @Test
+    fun `aac-hbr sizelength 16 lab shape rebuilds adts frames`() {
+        val labAudio = AudioTrack(97, 44100, 2, byteArrayOf(0x13, 0x90.toByte()), 16, 3, 44100, "a")
+        val d = RtpDepacketizer(video = videoTrack, audio = labAudio, rtcpChannels = setOf(1))
+        val aus = ArrayList<AudioAu>()
+        d.onAudioAu = { aus += it }
+        d.feed(interleaved(2, RtpTestFixtures.aacHbrRaw(1, 5000L, auSize = 12)))
+        assertEquals(1, aus.size, "sl=16/il=3 single-AU packet must emit — ${d.stats()}")
+        val adts = aus[0].adts
+        assertEquals(19, adts.size) // 7-byte ADTS + 12-byte AU
+        assertEquals(0xFF.toByte(), adts[0]); assertEquals(0xF1.toByte(), adts[1])
+        // config=1390 → objectType 2 (AAC-LC), freqIdx 4 (44100), chanCfg 2 (stereo).
+        val frameLength = ((adts[3].toInt() and 0x03) shl 13) or ((adts[4].toInt() and 0xFF) shl 5) or
+            ((adts[5].toInt() and 0xF8) shr 3)
+        assertEquals(19, frameLength)
+        assertEquals(0L, d.stats().dropped, "no drops on a well-formed sl=16 packet — ${d.stats()}")
+        // Two AU headers in the 48-bit region: sizes 8 and 12 each packed as size<<3 | index(3 bits).
+        val h1 = (8 shl 3) // 19 bits: [size 16][index 3]
+        val h2 = (12 shl 3)
+        val hdr = byteArrayOf(0x00, 0x30.toByte()) + // AU-headers-length = 48 bits
+            byteArrayOf((h1 shr 16).toByte(), (h1 shr 8).toByte(), h1.toByte()) +
+            byteArrayOf((h2 shr 16).toByte(), (h2 shr 8).toByte(), h2.toByte())
+        val two = rtp(97, 2, 5100L, true, hdr + ByteArray(8) { 1 } + ByteArray(12) { 2 })
+        val d2 = RtpDepacketizer(video = videoTrack, audio = labAudio, rtcpChannels = setOf(1))
+        val aus2 = ArrayList<AudioAu>()
+        d2.onAudioAu = { aus2 += it }
+        d2.feed(interleaved(2, two))
+        assertEquals(2, aus2.size, "two sl=16 headers must split into two AudioAus — ${d2.stats()}")
+        assertEquals(15, aus2[0].adts.size)
+        assertEquals(19, aus2[1].adts.size)
     }
 
     @Test
@@ -401,28 +442,52 @@ class RtpDepacketizerTest {
         assertEquals(1, c2)
     }
 
-    // CURRENT marker-rule semantics pin (plan 13-08 WILL change this rule — this suite is where the new
-    // ts-grouping rule gets pinned either way; see 13-07-SUMMARY routing note):
-    // a marker-bearing packet emits the accumulated AU; a single-NAL packet WITHOUT marker leaves the AU
-    // pending until either a later marker or the next start-NAL ABANDONS it. Observed today (13-07 probes):
-    // even same-ts SPS->PPS abandons (pending replaced), so multi-packet single-NAL groups emit nothing.
+    // RE-PINNED AU-boundary semantics (plan 13-08 Task 1 — GAP-1 fix, 13-07 routing signal):
+    // an access unit closes on the RTP MARKER bit OR when the payload TIMESTAMP changes while an AU is open
+    // (same-ts packets ACCUMULATE into one AU); abandonment survives ONLY for same-ts restarts (a fresh
+    // FU-A S over an open chain of the same ts) and incomplete chains crossing a ts boundary — truncated AUs
+    // are still never emitted. The old marker-only pin (13-07) recorded the starvation contract this plan
+    // deliberately replaces; the client-level matrix pins in RtspClientTest START_BLOCK_GAP1_MATRIX carry
+    // the end-to-end version of the same re-pin.
     @Test
-    fun `current marker rule - markerless run leaves zero AUs and same-ts group abandons`() {
+    fun `ts-change close rule - markerless run emits per ts group and same-ts group accumulates`() {
         val d = depacketizer()
         val videos = ArrayList<VideoAu>()
         d.onVideoAu = { videos += it }
-        // Fully marker-less run: nothing can emit under today's rule (starvation the client-level NO_MARKER
-        // test pins end-to-end).
-        repeat(5) { d.feed(interleaved(0, rtp(96, it + 1, 1000L, false, byteArrayOf(0x41.toByte(), it.toByte())))) }
-        assertEquals(0, videos.size, "marker-less run must not emit under the CURRENT marker-only rule")
-        assertTrue(d.stats().pendingResets >= 4L, "each start-NAL should abandon its predecessor: ${d.stats()}")
-        // Same-ts SPS+PPS group: pending REPLACED rather than accumulated (GAP-1 aggregation defect evidence).
+        // Marker-less run split across two timestamp groups: each group emits exactly once, at the first
+        // packet of the NEXT group (or never for the still-open tail — no synthetic flush exists).
+        repeat(3) { d.feed(interleaved(0, rtp(96, it + 1, 1000L, false, byteArrayOf(0x41.toByte(), it.toByte())))) }
+        assertEquals(0, videos.size, "open ts group must not emit before its boundary")
+        repeat(3) { d.feed(interleaved(0, rtp(96, it + 4, 4000L, false, byteArrayOf(0x41.toByte(), it.toByte()))) ) }
+        assertEquals(1, videos.size, "ts change must close the previous AU")
+        assertEquals(listOf(1, 1, 1), videos[0].nalTypes.toList(), "same-ts packets accumulate into one AU")
+        assertEquals(1000L, videos[0].rtpTimestamp, "closed AU keeps its own ts")
+        assertEquals(0L, d.stats().pendingResets, "ts-boundary closure is not an abandon — ${d.stats()}")
+        // Same-ts [SPS,PPS,IDR(mark)] group: ONE accumulated AU with all three NALs (was [5]-only pre-fix).
         val d2 = depacketizer(); val v2 = ArrayList<VideoAu>(); d2.onVideoAu = { v2 += it }
         d2.feed(interleaved(0, rtp(96, 1, 1000L, false, byteArrayOf(0x67, 1, 2))))
         d2.feed(interleaved(0, rtp(96, 2, 1000L, false, byteArrayOf(0x68, 3))))
         d2.feed(interleaved(0, rtp(96, 3, 1000L, true, byteArrayOf(0x65, 4, 5))))
-        assertEquals(1, v2.size, "only the marker-bearing IDR emits today")
-        assertEquals(listOf(5), v2[0].nalTypes.toList(), "SPS/PPS abandoned before IDR append — 13-08 re-pins this")
+        assertEquals(1, v2.size, "marker closes the accumulated group")
+        assertEquals(listOf(7, 8, 5), v2[0].nalTypes.toList(), "SPS/PPS attach to the AU they precede")
+        assertTrue(v2[0].isKeyFrame)
+        // Truncation safety: a fresh FU-A S over an open chain of the SAME ts abandons (pendingResets counts);
+        // an incomplete chain crossing a ts boundary abandons too — never a partial AU emitted.
+        val fuS = byteArrayOf(0x7C.toByte(), 0x85.toByte(), 1, 2, 3)
+        val d3 = depacketizer(); val v3 = ArrayList<VideoAu>(); d3.onVideoAu = { v3 += it }
+        d3.feed(interleaved(0, rtp(96, 1, 500L, false, fuS)))
+        d3.feed(interleaved(0, rtp(96, 2, 500L, false, fuS))) // same-ts restart -> abandon
+        d3.feed(interleaved(0, rtp(96, 3, 500L, true, byteArrayOf(0x7C.toByte(), 0x25.toByte(), 9))))
+        assertEquals(1, v3.size, "the restarted chain completes and emits")
+        assertEquals(500L, v3[0].rtpTimestamp)
+        assertEquals(1L, d3.stats().pendingResets, "same-ts restart must count as pendingReset — ${d3.stats()}")
+        val d4 = depacketizer(); val v4 = ArrayList<VideoAu>(); d4.onVideoAu = { v4 += it }
+        d4.feed(interleaved(0, rtp(96, 1, 500L, false, fuS)))
+        d4.feed(interleaved(0, rtp(96, 2, 900L, false, byteArrayOf(0x41.toByte(), 7)))) // mid-chain ts change
+        d4.feed(interleaved(0, rtp(96, 3, 900L, true, byteArrayOf(0x41.toByte(), 8))))
+        assertEquals(1, v4.size, "incomplete chain must NOT emit; only the following complete AU does")
+        assertEquals(listOf(1), v4[0].nalTypes.toList())
+        assertEquals(1L, d4.stats().pendingResets, "abandoned incomplete chain counts — ${d4.stats()}")
     }
     // END_BLOCK_FUZZ_CHUNK_BOUNDARY
 }
