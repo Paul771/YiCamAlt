@@ -170,8 +170,10 @@ Plan metadata: `1843e5a` + `23c8123` (docs)
 
 Plan metadata: `1843e5a` / `23c8123` / `46e2beb` (docs)
 
+Plan metadata: `1843e5a` / `23c8123` / `46e2beb` / `c02a668` (docs, final)
+
 ## Self-Check: PASSED
-- All six modified files exist on disk; `git log --oneline b6dad44..HEAD` shows nine commits tagged 13-08 (test→feat→test→test→docs→docs→metadata sequence)
+- All six modified files exist on disk; every commit from b6dad44..HEAD is tagged 13-08 (test→feat→test→test→docs→metadata sequence); tree clean except untracked tmp-nettest/ (never committed, per instruction)
 - Scope gate: `git diff --name-only b6dad44..HEAD` contains only app/src/{main,test}/java/com/yicamalt/rtsp/* (verified empty otherwise)
 - Acceptance criteria re-ran: Task 1 (zero video REDs, golden suites green, fuzz double-run identical), Task 2 (full rtsp+live green, no pt-first reorder — gate block unchanged in diff), Task 3 (full gate + APK, counts recorded, evidence listed verbatim)
 - GRACE anchors: VERSION + CHANGE_SUMMARY bumped in all touched files; START_BLOCK_H264_AGGREGATION / START_BLOCK_AAC_ADTS / START_BLOCK_GAP1_MATRIX / START_BLOCK_FUZZ_CHUNK_BOUNDARY pairs intact; tmp-nettest/ scratch never committed (git status clean except untracked tmp-nettest/)
