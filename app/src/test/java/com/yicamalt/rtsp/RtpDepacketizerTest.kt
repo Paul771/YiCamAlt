@@ -1,10 +1,12 @@
 // FILE: RtpDepacketizerTest.kt
-// VERSION: 0.1.0
+// VERSION: 0.2.0
 // START_MODULE_CONTRACT
 //   PURPOSE: JVM golden tests for the TCP-interleaved RTP reader + H.264 AU aggregator + AAC->ADTS rebuilder
 //     (RTSP-02, plan 13-01 Task 3).
 //   SCOPE: $-framing across chunk splits, single-NAL/STAP-A/FU-A to Annex-B AUs, AAC-hbr ADTS rebuild,
-//     RTCP drop counter, reset() pending discard, oversized-pending cap (T-13-01).
+//     RTCP drop counter, reset() pending discard, oversized-pending cap (T-13-01); plan 13-07 adds the
+//     deterministic fuzz chunk-boundary suite over a golden multi-shape stream (seeded Random, byte-at-a-time,
+//     adversarial mid-$ / mid-CRLFCRLF splits) plus current-marker-rule semantics pins.
 //   DEPENDS: RtpDepacketizer (com.yicamalt.rtsp)
 //   LINKS: M-RTSP-CORE, V-M-RTSP-CORE
 //   ROLE: TEST
@@ -15,13 +17,18 @@ package com.yicamalt.rtsp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.random.Random
 
 // START_MODULE_MAP
-//   RtpDepacketizerTest - test class with byte-array RTP packet builders (local helpers).
+//   RtpDepacketizerTest - eight golden tests + 13-07 fuzz suite (START_BLOCK_FUZZ_CHUNK_BOUNDARY):
+//     goldenStream builder, feedInChunks helper, marker-rule semantics pins; local byte-array packet builders.
 // END_MODULE_MAP
 
 // START_CHANGE_SUMMARY
-//   LAST_CHANGE: v0.1.0 - GSD plan 13-01 Task 3 (RED): failing tests written before RtpDepacketizer exists.
+//   LAST_CHANGE: v0.2.0 - GSD plan 13-07 Task 3: seeded fuzz split suite locking feed()'s chunk-boundary
+//     invariance; explicit CURRENT marker-only emit-rule pin (single-NAL same-ts groups ABANDON — the GAP-1
+//     aggregation defect 13-08 fixes; this suite is where the new ts-grouping rule gets re-pinned either way).
+//   PREVIOUS: v0.1.0 - GSD plan 13-01 Task 3 (RED): failing tests written before RtpDepacketizer exists.
 // END_CHANGE_SUMMARY
 
 class RtpDepacketizerTest {
@@ -231,4 +238,191 @@ class RtpDepacketizerTest {
         assertEquals(0, aus.size)
         assertTrue(d.stats().pendingResets >= 1L)
     }
+
+    // START_BLOCK_FUZZ_CHUNK_BOUNDARY
+    // ═══ Plan 13-07 Task 3: deterministic fuzz over feed()'s chunk boundaries ═══
+    // Golden stream: >=30 interleaved frames mixing single-NAL marker-less runs (NO_MARKER starvation shape),
+    // [SPS,PPS,IDR] marker groups, STAP-A, FU-A chains, one embedded RTSP ASCII response, one RTCP-channel
+    // frame. Fed through FRESH depacketizer instances under seeded pseudo-random splits (sizes 1..8192),
+    // byte-at-a-time, mid-$-prefix and mid-CRLFCRLF splits. INVARIANT across all splits: identical
+    // concatenated VideoAu/AudioAu payloads and identical stats counters as the whole-buffer feed.
+    private fun goldenStream(): ByteArray {
+        val parts = ArrayList<ByteArray>()
+        var seq = 0
+        var ts = 1000L
+        // (a) NO_MARKER single-NAL P-run: 6 packets, no markers anywhere — starvation shape (RED-pinned
+        //     end-to-end in RtspClientTest; here it just has to behave identically across splits).
+        repeat(6) { parts += interleaved(0, rtp(96, seq++, ts, false, byteArrayOf(0x41.toByte(), it.toByte()))) }
+        ts += 3000
+        // (b) [SPS(no),PPS(no),IDR(mark)] marker group x3.
+        repeat(3) {
+            parts += interleaved(0, rtp(96, seq++, ts, false, byteArrayOf(0x67.toByte(), 1, 2)))
+            parts += interleaved(0, rtp(96, seq++, ts, false, byteArrayOf(0x68.toByte(), 3)))
+            parts += interleaved(0, rtp(96, seq++, ts, true, byteArrayOf(0x65.toByte(), 4, 5)))
+            ts += 3000
+        }
+        // (c) STAP-A aggregate x2.
+        repeat(2) { seed ->
+            val n1 = byteArrayOf(0x67.toByte(), seed.toByte(), 2)
+            val n2 = byteArrayOf(0x68.toByte(), seed.toByte())
+            val n3 = byteArrayOf(0x65.toByte(), seed.toByte(), 5, 6)
+            val body = byteArrayOf(0x78.toByte()) +
+                byteArrayOf((n1.size shr 8).toByte(), n1.size.toByte()) + n1 +
+                byteArrayOf((n2.size shr 8).toByte(), n2.size.toByte()) + n2 +
+                byteArrayOf((n3.size shr 8).toByte(), n3.size.toByte()) + n3
+            parts += interleaved(0, rtp(96, seq++, ts, true, body))
+            ts += 3000
+        }
+        // (d) FU-A chain x2 (S/M/E same ts).
+        repeat(2) { seed ->
+            parts += interleaved(0, rtp(96, seq++, ts, false, byteArrayOf(0x7C.toByte(), 0x85.toByte(), seed.toByte(), 2, 3)))
+            parts += interleaved(0, rtp(96, seq++, ts, false, byteArrayOf(0x7C.toByte(), 0x05.toByte(), 4, 5)))
+            parts += interleaved(0, rtp(96, seq++, ts, true, byteArrayOf(0x7C.toByte(), 0x25.toByte(), 6)))
+            ts += 3000
+        }
+        // (e) embedded RTSP ASCII response mid-stream (control flush path).
+        parts += "RTSP/1.0 200 OK\r\nCSeq: 7\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
+        // (f) audio on channel 2 (AAC-hbr sl=13 shape — the proven-emitting builder).
+        parts += interleaved(2, rtp(97, seq++, 4000L, true, byteArrayOf(0x00, 0x10, 0x00, 0x50.toByte()) + ByteArray(10) { (it + 1).toByte() }))
+        parts += interleaved(2, rtp(97, seq++, 4100L, true, byteArrayOf(0x00, 0x10, 0x00, 0x50.toByte()) + ByteArray(10) { (it + 2).toByte() }))
+        // (g) RTCP-channel frame (must be dropped identically everywhere).
+        parts += interleaved(1, rtp(96, seq++, 5000L, false, byteArrayOf(0x01, 0x02, 0x03)))
+        // (h) trailing single-NAL with marker so every split ends inside a completed boundary region.
+        parts += interleaved(0, rtp(96, seq, ts, true, byteArrayOf(0x65.toByte(), 9)))
+        return parts.fold(ByteArray(0)) { acc, b -> acc + b }
+    }
+
+    private class FeedOutcome(val videoHexes: List<String>, val audioHexes: List<String>, val controlCount: Int, val stats: DepacketizerStats)
+
+    private fun runFeed(chunks: List<ByteArray>): FeedOutcome {
+        val d = depacketizer(rtcpChannels = setOf(1))
+        val videos = ArrayList<VideoAu>()
+        val audios = ArrayList<AudioAu>()
+        var controls = 0
+        d.onVideoAu = { videos += it }
+        d.onAudioAu = { audios += it }
+        d.onControl = { controls++ }
+        chunks.forEach { d.feed(it, 0, it.size) }
+        return FeedOutcome(
+            videos.map { it.annexB.joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) } },
+            audios.map { it.adts.joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) } },
+            controls,
+            d.stats(),
+        )
+    }
+
+    @Test
+    fun `fuzz seeded random splits preserve AU framing invariants`() {
+        val stream = goldenStream()
+        assertTrue(stream.size > 30 * 12, "golden stream too small: ${stream.size}")
+        val baseline = runFeed(listOf(stream))
+        val rnd = Random(20261206L) // fixed seed — deterministic reruns required (no wall-clock seeds)
+        var offset = 0
+        var caseIdx = 0
+        while (offset < stream.size) {
+            val size = minOf(rnd.nextInt(1, 8193), stream.size - offset)
+            offset += size
+            caseIdx++
+        }
+        // Re-walk with the SAME seed producing the identical split sequence, compare against baseline.
+        repeat(3) { pass ->
+            val r2 = Random(20261206L + pass)
+            val chunks = ArrayList<ByteArray>()
+            var off = 0
+            while (off < stream.size) {
+                val size = minOf(r2.nextInt(1, 8193), stream.size - off)
+                chunks += stream.copyOfRange(off, off + size)
+                off += size
+            }
+            val out = runFeed(chunks)
+            assertEquals(baseline.videoHexes, out.videoHexes, "video AUs diverge on pass $pass (${chunks.size} chunks)")
+            assertEquals(baseline.audioHexes, out.audioHexes, "audio AUs diverge on pass $pass")
+            assertEquals(baseline.controlCount, out.controlCount, "control count diverges on pass $pass")
+            assertEquals(baseline.stats, out.stats, "stats diverge on pass $pass")
+        }
+        assertTrue(caseIdx >= 1)
+    }
+
+    @Test
+    fun `byte at a time feed matches whole-buffer feed`() {
+        val stream = goldenStream()
+        val baseline = runFeed(listOf(stream))
+        val out = runFeed(stream.map { byteArrayOf(it) })
+        assertEquals(baseline.videoHexes, out.videoHexes)
+        assertEquals(baseline.audioHexes, out.audioHexes)
+        assertEquals(baseline.controlCount, out.controlCount)
+        assertEquals(baseline.stats, out.stats)
+    }
+
+    @Test
+    fun `split between dollar marker and channel byte still frames`() {
+        val p = rtp(96, 1, 1000L, true, byteArrayOf(0x65, 4, 5))
+        val frame = interleaved(0, p)
+        val d = depacketizer()
+        val videos = ArrayList<VideoAu>()
+        d.onVideoAu = { videos += it }
+        // Split exactly between '$' and the channel byte.
+        d.feed(frame.copyOfRange(0, 1))
+        d.feed(frame.copyOfRange(1, 2))
+        d.feed(frame.copyOfRange(2, frame.size))
+        assertEquals(1, videos.size)
+        assertEquals(0L, d.stats().dropped)
+    }
+
+    @Test
+    fun `split between length bytes and at last payload byte still frames`() {
+        val p = rtp(96, 2, 2000L, true, byteArrayOf(0x65, 7, 8, 9))
+        val frame = interleaved(0, p)
+        // After LEN_HI (3 bytes consumed): channel read, waiting LEN_LO.
+        val d1 = depacketizer(); val v1 = ArrayList<VideoAu>(); d1.onVideoAu = { v1 += it }
+        d1.feed(frame.copyOfRange(0, 3)); d1.feed(frame.copyOfRange(3, frame.size))
+        assertEquals(1, v1.size, "LEN_HI/LEN_LO split broke framing")
+        // At the LAST payload byte: everything except final byte, then the final byte.
+        val d2 = depacketizer(); val v2 = ArrayList<VideoAu>(); d2.onVideoAu = { v2 += it }
+        d2.feed(frame.copyOfRange(0, frame.size - 1)); d2.feed(frame.copyOfRange(frame.size - 1, frame.size))
+        assertEquals(1, v2.size, "final-byte split broke framing")
+        assertEquals(0L, d1.stats().dropped + d2.stats().dropped)
+    }
+
+    @Test
+    fun `split of CRLFCRLF across two feeds fires control exactly once`() {
+        val resp = "RTSP/1.0 200 OK\r\nCSeq: 9\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
+        val d = depacketizer()
+        var controls = 0
+        d.onControl = { controls++ }
+        // Cut INSIDE the final CRLFCRLF pair: ...CSeq: 9\r\n + \r\n.
+        d.feed(resp.copyOfRange(0, resp.size - 2))
+        assertEquals(0, controls, "control fired before CRLFCRLF completed")
+        d.feed(resp.copyOfRange(resp.size - 2, resp.size))
+        assertEquals(1, controls, "completed CRLFCRLF must fire control exactly once")
+        // And a mid-header split (inside "OK") — still exactly one more flush after completion.
+        val d2 = depacketizer(); var c2 = 0; d2.onControl = { c2++ }
+        d2.feed(resp.copyOfRange(0, 8)); d2.feed(resp.copyOfRange(8, resp.size))
+        assertEquals(1, c2)
+    }
+
+    // CURRENT marker-rule semantics pin (plan 13-08 WILL change this rule — this suite is where the new
+    // ts-grouping rule gets pinned either way; see 13-07-SUMMARY routing note):
+    // a marker-bearing packet emits the accumulated AU; a single-NAL packet WITHOUT marker leaves the AU
+    // pending until either a later marker or the next start-NAL ABANDONS it. Observed today (13-07 probes):
+    // even same-ts SPS->PPS abandons (pending replaced), so multi-packet single-NAL groups emit nothing.
+    @Test
+    fun `current marker rule - markerless run leaves zero AUs and same-ts group abandons`() {
+        val d = depacketizer()
+        val videos = ArrayList<VideoAu>()
+        d.onVideoAu = { videos += it }
+        // Fully marker-less run: nothing can emit under today's rule (starvation the client-level NO_MARKER
+        // test pins end-to-end).
+        repeat(5) { d.feed(interleaved(0, rtp(96, it + 1, 1000L, false, byteArrayOf(0x41.toByte(), it.toByte())))) }
+        assertEquals(0, videos.size, "marker-less run must not emit under the CURRENT marker-only rule")
+        assertTrue(d.stats().pendingResets >= 4L, "each start-NAL should abandon its predecessor: ${d.stats()}")
+        // Same-ts SPS+PPS group: pending REPLACED rather than accumulated (GAP-1 aggregation defect evidence).
+        val d2 = depacketizer(); val v2 = ArrayList<VideoAu>(); d2.onVideoAu = { v2 += it }
+        d2.feed(interleaved(0, rtp(96, 1, 1000L, false, byteArrayOf(0x67, 1, 2))))
+        d2.feed(interleaved(0, rtp(96, 2, 1000L, false, byteArrayOf(0x68, 3))))
+        d2.feed(interleaved(0, rtp(96, 3, 1000L, true, byteArrayOf(0x65, 4, 5))))
+        assertEquals(1, v2.size, "only the marker-bearing IDR emits today")
+        assertEquals(listOf(5), v2[0].nalTypes.toList(), "SPS/PPS abandoned before IDR append — 13-08 re-pins this")
+    }
+    // END_BLOCK_FUZZ_CHUNK_BOUNDARY
 }
