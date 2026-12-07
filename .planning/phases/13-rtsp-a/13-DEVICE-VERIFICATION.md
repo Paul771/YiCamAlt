@@ -202,12 +202,12 @@ APK со сборка после 13-08 (`c0e2127`+diag-сборки; финал�
 
 | Дрилл | Результат |
 |---|---|
-| DV-13-01 add+probe (digest) | ✅ PASS — форма с отдельными Логин/Пароль, probe через digest-replay → сохранение; wrong-password негатив: сервер честно отвечает 401 на DESCRIBE с неверным response (selftest_auth.py), в UI не гонялся повторно |
+| DV-13-01 add+probe (digest) | ✅ PASS — форма с отдельными Логин/Пароль, probe через digest-replay → сохранение; wrong-password негатив: сервер честно отвечает 401 на DESCRIBE с неверным response (selftest_auth.py), в UI не гонялся повторно (**добор через UI — 2026-12-07 §2.7**) |
 | DV-13-02 live | ✅ **PASS (GAP-1 closed)** — badge Connecting→Live(GOOD) за ~15 c; vOut растёт (320+ AU), Streaming публикуется. Ключевая находка: **голодание эмиссии было вызвано дефектом lab-сервера** — RTP-заголовок строился как bytes(4)+ts.to_bytes(4)+zeros(8)=20 байт вместо 12, из-за чего payload съезжал на +8 байт и nalType всегда читался 0. Клиентский код 13-08 (same-ts accumulate + ts-close) корректно собирал AU сразу, как только сервер стал отправлять правильный RFC 3640 wire format. Побочные артефакты картинки — baseline-фикстура lab (frame-num jump), не клиент |
 | DV-13-03 persistence | ✅ PASS — force-stop/restart: строка жива, повторный live открывается (Keystore-дешифровка); logout/login-цикл покрыт юнит-доказательством RtspPersistenceTest |
 | DV-13-04 snapshot | ✅ PASS — BLOCK_SAVE_SNAPSHOT result=Saved, jpg в Pictures/YiCamAlt |
-| DV-13-05 grid mixed | ⏳ NOT RUN — отложен (single-source handoff без ALREADY_OPEN наблюдался косвенно) |
-| DV-13-06 refusals | ✅ PASS частично — PTZ/talk скрыты, «Архив SD недоступен» виден; settings-toast не проверялся |
+| DV-13-05 grid mixed | ⏳ NOT RUN — отложен (single-source handoff без ALREADY_OPEN наблюдался косвенно); **добор 2026-12-07 в §2.7** |
+| DV-13-06 refusals | ✅ PASS частично — PTZ/talk скрыты, «Архив SD недоступен» виден; settings-toast не проверялся (добирается в §2.7) |
 | DV-13-07 teardown/threads | ✅ PASS — TEARDOWN sent=1, TERMINAL kind=screen-left, ноль утечек rtsp-* потоков |
 | DV-13-08 REC bonus | ✅ PASS с замечанием — MP4 22.5 MB finalize Saved, ffprobe h264 играбельно; audio=0: lab-сервер шлёт сырой AAC без AU-headers (дефект лабы, не клиента — sl=16 пин зелёный на правильном MPEG4-GENERIC) |
 | DV-13-09 H.265 | N/A — нет камеры |
@@ -215,3 +215,29 @@ APK со сборка после 13-08 (`c0e2127`+diag-сборки; финал�
 
 ### Итог по GAP-1
 Причина голодания VideoAu найдена и устранена двусоставно: (1) клиент — фикс 13-08 (same-ts агрегация, ts-close, AAC byte-aligned парсер); (2) тестовый стенд — lab-сервер переписан на корректный RFC 3640 single-NAL wire format (rtp_packet 12-байтный заголовок, zero-run strip, negotiated audio channel). Device-подтверждение получено. Для полного DV-13-02 «картинка без артефактов» и аудио-части нужен прогон с реальной камерой (или lab с CAVLC P-цепочкой без frame-num jump + корректным AAC-hbr упаковщиком) — помечено как остатний риск перед закрытием фазы.
+
+---
+
+## 2.7 Добор агента 2026-12-07 (13-09 gap-closure, автоматизированный adb UAT) — ПАУЗА В СЕРЕДИНЕ
+
+Оборудование: Mi 9 (16cc09bd), APK versionCode=10002 от 2026-12-06 19:56 (тот же, что в §2.6 — переустановка не требовалась).
+Lab: два сервера 192.168.0.28:8554 (`--auth labuser …`, digest) и :8555 (анонимный) — второй источник для grid-дрилла
+(«Lab2», RTSP · :8555) добавлен через UI и живёт в списке рядом с остальными.
+
+### Выполненные дриллы (добор к §2.6)
+
+| Дрилл | Результат |
+|---|---|
+| DV-13-05 grid mixed (2×2: Спальня TNP + YI Home TUTK + RTSP 192 + RTSP Lab2) | ✅ PASS — cloud-first порядок плиток; обе RTSP-плитки показывают движущуюся картинку lab-паттерна (pixel-diff 296k/785 px между кадрами); caps-degradation баннер «Сетка работает в SD-режиме» как раньше; правило одной аудио-плитки держится (GridCoordinator BLOCK_AUDIO_SWITCH slot=2→slot=3, предшественник RELEASE, пиктограмма mute переехала); тап по RTSP-плитке → полноэкранный handoff БЕЗ ALREADY_OPEN (BLOCK_TERMINAL kind=handoff + TEARDOWN sent=1, затем fresh OPEN_LINK attempt=1 stage=playing); Back → список, grid снова открывается с 4 плитками |
+| DV-13-06 settings-refusal toast (добор) | ✅ PASS — тap шестерни в live RTSP открывает sheet (запланировано: refusal-on-attempt), тап по опции ИК даёт читаемый toast «Настройки камеры недоступны для RTSP-источника»; приложение живо, кадр продолжает двигаться. Соответствует D-12 toast-on-attempt ветке LiveViewModel (RTSP_SETTINGS_UNSUPPORTED) |
+| DV-13-01 wrong-password негатив через UI (добор) | ✅ PASS — форма URL+labuser+неверный пароль против `--auth` сервера: probe result=unauthorized (digest-replay с неверным response → честный 401 twice), в форме «Проверьте логин/пароль (камера отклонила авторизацию).», источник НЕ сохранён (список неизменен) |
+| DV-13-07 reboot-mid-stream (частично) | ⚠️ СРЕДА-СТОП — supervisor backoff показан идеально (kill сервера mid-live → «Повтор (N/5)» → attempt=4/5 delayMs 10s/20s → exhausted «Нет связи» + ручная кнопка Повторить reconnect работает), НО после восстановления сервера поток стабильно умирает каждые ~20–30 с с `kind=stall`. Локализация: ДЕФЕКТ ЛАБЫ — recv-loop сервера считал socket.timeout клиента «мертвым» при медленном чтении; фикс deadline-based silence уже внесён в .rtsp-lab (gitignored), soak_client.py подтвердил непрерывную раздачу >30 с. **Повторный device-прогон DV-13-07 stability + DV-13-08 REC не дожит (пауза)** |
+| DV-13-08 REC bonus (повторный) | ☐ НЕ ПОДТВЕРЖДЁН в этом окне — две попытки auto-stop reason=session/no-file совпадают по времени с lab-stall дефектом выше; вчерашний PASS (§2.6, MP4 22.5 MB ffprobe-playable) остаётся действующим доказательством до чистого ре-прогона |
+
+### Находки прогона (не продуктовые баги)
+- Дефекты лабы, закрытые сегодня в `.rtsp-lab/rtsp_lab_server.py` (gitignored): (a) audio payload теперь с настоящими MPEG4-GENERIC AU-заголовками sl=16/il=3 (раньше сырой ADTS без AU-header — причина aOut=0 в §2.6); (b) recv-loop больше не рвёт живое соединение по ложному socket.timeout (deadline-based тишина 20 с); (c) pump выход по OSError логируется как штатный end-of-session.
+- MIUI-кворк автомотизации: KEYCODE_ESCAPE закрывает диалог формы; клавиатура сдвигает поля — координаты снимать uiautomator dump'ом в текущем состоянии, ввод через chained `input tap/text/keyevent` с Tab-переходами.
+- Диаг-строки BLOCK_GAP1_DIAG/BLOCK_DP_SNAP/BLOCK_RTP_PUMP в logcat устройства происходят из diag-сборки §2.6 (installed APK), а не из HEAD-кода — при redaction sweep учитывать.
+
+### Статус плана 13-09 на момент паузы
+Task 1 (lab prep + deploy) — DONE (поверх него: два сервера, AU-header fix). Task 2 core drills — DONE вчера (§2.6) + wrong-password негатив закрыт сегодня. Task 3 peripherals — DV-13-05/06 закрыты сегодня; DV-13-07 stability и DV-13-08 REC требуют ре-прогона на исправленной лабе; redaction sweep финального окна — не сделан. Task 4 docs sync (verification-plan.xml / development-plan.xml) — НЕ НАЧАТ. Task 5 checkpoint — не достигнут. SUMMARY/STATE/ROADMAP не тронуты (план незавершён).
