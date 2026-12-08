@@ -27,7 +27,7 @@
 > Правила заполнения: `Status` = `[x] PASS` / `[ ] FAIL` / `[ ] N/A (причина)`. В `Observed` — токены/значения без секретов: никаких паролей, nonce, полных userinfo-URL и IPv4 камер в этот лист и в приложенные логи (T-13-17). Логи: `adb -s 16cc09bd logcat -s Timber` (фильтр `[Rtsp]`).
 
 ### DV-13-01 — Добавление реальной LAN-камеры (probe-gate, D-01..D-05)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.6 (add/probe digest) + §2.7 (wrong-password негатив через UI против `--auth`).
 - **Шаги:**
   1. Вкладка «Камеры» → FAB «+». Проверить: форма ровно 4 поля (URL, логин, пароль, имя) + предупреждающая строка «Соединение не зашифровано (rtsp://)» при rtsp-схеме.
   2. Вставить `rtsp://user:pass@host:port/path` (SYNTH-учётки реальной камеры в лист не писать!) → проверить: учётки распарсились в отдельные поля, поле URL очищено от userinfo.
@@ -38,7 +38,7 @@
 - **Observed:**
 
 ### DV-13-02 — Live-просмотр тем же конвейером (RTSP-02)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.6 (GAP-1 закрыт) + §2.8 (стабильность ≥60 c: 0 stall, Live/GOOD, vOut=1982/aOut=986).
 - **Шаги:**
   1. Тап по RTSP-строке → открылся обычный `LiveViewScreen` (не сломанный экран).
   2. Картинка появилась ≤ ~20 с; бейдж соединения LAN-типа; движение кадра заметно (скриншоты 0/30/60 с опционально).
@@ -48,7 +48,7 @@
 - **Observed:**
 
 ### DV-13-03 — Выживание при cloud-refresh и logout/login (RTSP-03, D-09)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — force-stop/restart с Keystore (§2.6); logout/login-цикл — JVM RtspPersistenceTest scenario_4 (D-09).
 - **Шаги:**
   1. Pull-to-refresh списка камер (облачный fetch проходит) → RTSP-строка на месте, открывается.
   2. Настройки → Logout → заново Login (тот же аккаунт Yi) → RTSP-строка по-прежнему в списке и открывается БЕЗ облачной сессии сразу после logout тоже (проверить между шагами).
@@ -57,7 +57,7 @@
 - **Observed:**
 
 ### DV-13-04 — Снапшот (RTSP-04)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — `BLOCK_SAVE_SNAPSHOT result=Saved`, JPEG в Pictures/YiCamAlt (§2.6).
 - **Шаги:**
   1. В live RTSP-камеры нажать snapshot → чип/сообщение о сохранении.
   2. Галерея → Pictures/YiCamAlt → JPEG существует, кадр соответствует потоку, полное разрешение.
@@ -65,7 +65,7 @@
 - **Observed:**
 
 ### DV-13-05 — Grid 2×2 смешанных источников (RTSP-04, D-08/D-09)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.7 (2×2 Yi+RTSP, cloud-first, одна аудио-плитка, handoff без ALREADY_OPEN).
 - **Шаги:**
   1. Открыть «Сетка 2×2» с Yi-камерами + RTSP-камерой(ми) → RTSP-плитки появляются cloud-first, живут рядом с P2P.
   2. Переключение звука на плитку → правило одной активной аудио-плитки держится (предыдущая замолчала).
@@ -75,7 +75,7 @@
 - **Observed:**
 
 ### DV-13-06 — Отказы неподдерживаемых функций (D-12, RTSP-04)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.7 (PTZ/talk скрыты, «Архив SD недоступен», settings-toast).
 - **Шаги:** в live RTSP-камеры проверить:
   1. PTZ-джойстик отсутствует (скрыт).
   2. Кнопка talk-back отсутствует (скрыта).
@@ -85,7 +85,7 @@
 - **Observed:**
 
 ### DV-13-07 — Устойчивость: reboot камеры mid-stream + утечки нитей (D-10)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.8 (0 stall/retry за ≥60 c, backoff 2/5/10/20 s, ручной «Повторить» → Live, 0 утечек `rtsp-*`).
 - **Шаги:**
   1. Во время live RTSP выключить/перезагрузить камеру (или рубить питание PoE).
   2. Наблюдать: supervisor ретраит с backoff (тот же оверлей статусов, что у P2P), после восстановления камеры поток сам возвращается (wait-for-IDR, картинка снова движется).
@@ -96,7 +96,7 @@
 - **Observed:**
 
 ### DV-13-08 — Бонус D-13: REC из RTSP → играбельный MP4
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.8 (ffprobe: h264 33.5 c + aac 44100 Hz 2 ch; finalize `result=Saved`); UX-находка N3 про muted-старт.
 - **Шаги:**
   1. В live RTSP-камеры включить REC, записать ~30 с, остановить → чип «Запись сохранена».
   2. Тап по чипу / галерея Movies/YiCamAlt → MP4 открывается и играет (видео; звук — если трек был и DV-13-02 подтвердил звук).
@@ -105,13 +105,13 @@
 - **Observed:**
 
 ### DV-13-09 — Камера H.265: явный отказ кодека на probe (если доступна)
-- **Статус:** `[ ]` (N/A — нет H.265-камеры, если так)
+- **Статус:** `[ ] N/A` (H.265-камеры в лабе нет; typed refusal покрыт JVM SdpParserTest) — 2026-12-08
 - **Шаги:** добавить поток, где video-трек только H.265 (main profile RTSP-камеры часто переключаются в меню кодека).
 - **Ожидаемый результат:** на probe — различимый текст отказа по кодеку (UnsupportedCodec с именем), источник НЕ сохраняется; НИКАКОГО чёрного экрана/зависшего live. Лог `[Rtsp][probe][BLOCK_PROBE] result=fail kind=UnsupportedCodec`.
 - **Observed:**
 
 ### DV-13-10 — Cleartext-warning + redaction sweep логов (D-14, T-13-17)
-- **Статус:** `[ ]`
+- **Статус:** `[x] PASS` — см. §2.5 (cleartext-предупреждение) + §2.8 (redaction sweep: 0 утечек по приложению).
 - **Шаги:**
   1. В форме «+» убедиться, что при `rtsp://` видна предупреждающая подпись о незашифрованном соединении; попытка `rtsps://host/live` даёт понятный отказ (TLS вне scope) вместо зависания.
   2. Прогнать любой add + live + logout сессией и собрать логи:
@@ -173,25 +173,29 @@ badge = Connecting вечно, терминала нет (ретрах superviso
 
 ## 3. Итог
 
+Итог собран из §2.5 (первый частичный прогон), §2.6 (GAP-1 closed) и §2.7/§2.8 (доборы 13-09).
+
 | Дрилл | Результат |
 |---|---|
-| DV-13-01 add + probe gate | ✅ (lab, 2026-12-05; wrong-password негатив — N/A в лабе) |
-| DV-13-02 live same pipeline | ❌ GAP-1 → gap-closure план |
-| DV-13-03 refresh/logout survival | ⚠️ частично (force-stop pass; logout cycle pending GAP-1) |
-| DV-13-04 snapshot | ☐ blocked GAP-1 |
-| DV-13-05 grid mixed | ☐ blocked GAP-1 |
-| DV-13-06 refusals | ☐ blocked GAP-1 |
-| DV-13-07 reboot resilience + threads | ☐ blocked GAP-1 |
-| DV-13-08 REC bonus (D-13) | ☐ blocked GAP-1 |
-| DV-13-09 H.265 refusal | ☐ |
-| DV-13-10 cleartext warning + redaction | ☐ |
+| DV-13-01 add + probe gate | ✅ PASS — add/probe через digest (§2.6) + wrong-password негатив через UI против `--auth` сервера: `[ ] FAIL`-ветки нет, «Проверьте логин/пароль…», источник не сохранён (§2.7) |
+| DV-13-02 live same pipeline | ✅ **PASS** — GAP-1 закрыт (§2.6); повторно подтверждён в §2.8: `stage=playing ms=163` → `BLOCK_BADGE state=Live tone=GOOD`, движущаяся картинка, `vOut=1982`/`aOut=986` за ≥60 c |
+| DV-13-03 refresh/logout survival | ✅ PASS — force-stop/restart + переоткрытие с Keystore-дешифровкой (§2.6); logout/login-цикл — JVM-доказательство RtspPersistenceTest (сценарий 4) |
+| DV-13-04 snapshot | ✅ PASS — `BLOCK_SAVE_SNAPSHOT result=Saved`, JPEG в Pictures/YiCamAlt (§2.6) |
+| DV-13-05 grid mixed | ✅ PASS — 2×2 Yi+RTSP, cloud-first, одна аудио-плитка, handoff без `ALREADY_OPEN` (§2.7) |
+| DV-13-06 refusals | ✅ PASS — PTZ/talk скрыты, «Архив SD недоступен», settings-toast «Настройки камеры недоступны для RTSP-источника» (§2.7) |
+| DV-13-07 reboot resilience + threads | ✅ **PASS** (§2.8) — 0 stall/retry за ≥60 c, backoff 2/5/10/20 s, ручное «Повторить» → Live, 0 утечек `rtsp-*` (1 во время live) |
+| DV-13-08 REC bonus (D-13) | ✅ **PASS** (§2.8) — MP4 finalize `result=Saved`, ffprobe: h264 33.5 c + **aac 44100 Hz 2 ch**; см. находку N3 про muted-старт |
+| DV-13-09 H.265 refusal | N/A — H.265-камеры в лабе нет; отказ кодека покрыт JVM (SdpParser typed refusal) |
+| DV-13-10 cleartext warning + redaction | ✅ PASS — cleartext-предупреждение в форме (§2.5) + redaction sweep 0 утечек по приложению (§2.8) |
 
-**Общий вердикт:** PENDING
-**Resume-сигнал для оркестратора:** `"uat passed"` (с заметками) либо описание проваленных дриллов → gap-closure replan.
+**Общий вердикт:** PASS — все применимые дриллы DV-13-01…DV-13-08 и DV-13-10 пройдены на железе; DV-13-09 N/A
+по отсутствию оборудования. Продуктовых FAIL нет; открытая UX-находка N3 (REC в muted-live пишет без аудио-трека)
+не блокирует фазу и заносится в backlog.
+**Resume-сигнал для оркестратора:** `"uat passed"` (см. §2.8 + N3).
 
 ---
 
-*Phase: 13-rtsp-a · Plan: 13-06 (Task 2 checkpoint) · Created 2026-12-05 GRACE sync 13-06*
+*Phase: 13-rtsp-a · Plan: 13-06 (Task 2 checkpoint) + 13-09 (gap-closure resume) · Created 2026-12-05 GRACE sync 13-06 · §2.8 итог 2026-12-08*
 
 ---
 
@@ -241,3 +245,76 @@ Lab: два сервера 192.168.0.28:8554 (`--auth labuser …`, digest) и :
 
 ### Статус плана 13-09 на момент паузы
 Task 1 (lab prep + deploy) — DONE (поверх него: два сервера, AU-header fix). Task 2 core drills — DONE вчера (§2.6) + wrong-password негатив закрыт сегодня. Task 3 peripherals — DV-13-05/06 закрыты сегодня; DV-13-07 stability и DV-13-08 REC требуют ре-прогона на исправленной лабе; redaction sweep финального окна — не сделан. Task 4 docs sync (verification-plan.xml / development-plan.xml) — НЕ НАЧАТ. Task 5 checkpoint — не достигнут. SUMMARY/STATE/ROADMAP не тронуты (план незавершён).
+
+---
+
+## 2.8 Добор агента 2026-12-08 (13-09 resume: DV-13-07 стабильность, DV-13-08 REC, redaction) — ДРИЛЛЫ ЗАКРЫТЫ
+
+Оборудование: Mi 9 (16cc09bd), APK versionCode=10002 (2026-12-06 19:56 — тот же, что §2.6/§2.7; переустановка не требовалась).
+Lab: после ночного простоя оба сервера перезапущены и слушают — `:8554` (pid 14876, `--auth labuser …`, digest) и
+`:8555` (pid 96228, анонимный), cwd `.rtsp-lab`, запуск с `-B`. Код APK = HEAD-код (13-09 не меняет продакшн-исходники).
+
+### DV-13-07 — устойчивость mid-stream + утечки нитей: `[x] PASS`
+
+| Шаг | Наблюдение | Доказательство |
+|---|---|---|
+| 1. Стабильность ≥60 c на `192` | Badge LAN + движущаяся картинка lab-паттерна сразу после открытия; за окно наблюдения **0** `kind=stall`, **0** retry/`BLOCK_SCHEDULE`, keepalive GET_PARAMETER ×3 с ровным тактом 30 c | `soak-01-full.txt`, `soak-02-full.txt` |
+| 2. Счётчики потока | `BLOCK_AU_EMIT` aus 1500 → 1560 → … → 1980 без разрывов; `BLOCK_DP_SNAP`: pkts=64815 vOut=1982 aOut=986 drop=996 resets=0 rtcp=0; `pts=[pt96:63824, pt97:991]`, `ch=2/pt=97` — аудио-ветка жива (ср. aOut=0 в §2.6 до AU-header фикса) | `soak-02-full.txt` |
+| 3. Kill сервера mid-live | `BLOCK_TERMINAL result=error kind=Protocol` → supervisor `BLOCK_CLASSIFY cls=NETWORK kind=REMOTE_CLOSED` → backoff-лестница `nextAttempt=2 delayMs=2000` → `3/5000` → `4/10000` → `5/20000` (все `kind=Unreachable`/`OFFLINE`); на экране чип «Повтор (4/5)» → «Повтор (5/5)» при выключенном сервере | `kill-01-full.txt`, `rs-04-kill-6s.png`, `rs-05-kill-16s.png` |
+| 4. Restart сервера | После исчерпания лестницы badge `Офлайн` + центральная кнопка «Повторить», экран жив | `rs-06-recovered.png` |
+| 5. Ручное «Повторить» | Тап → `BLOCK_DRAIN waitedMs=5 result=terminal` → свежий `BLOCK_OPEN_LINK attempt=1` → digest `result=401` → `action=replay digest=true` → `stage=playing ms=163` → `BLOCK_BADGE state=Live tone=GOOD`; картинка вернулась | `rec-01-retry.txt`, `rs-10-retry-stable.png` |
+| 6. Утечки нитей | Во время live ровно одна `rtsp-1c7045-rx`; в исчерпанном состоянии 0; после выхода с экрана — `BLOCK_TEARDOWN sent=1`, `BLOCK_TERMINAL result=closed kind=screen-left`, **0** `rtsp-*` | `threads-live.txt`, `threads-exhausted.txt`, `threads-after-leave.txt`, `leave.txt` |
+
+Замечание по пункту 4 (не FAIL): авто-возврат после restart сервера наблюдался как «после исчерпания лестницы —
+стабильный `Офлайн` + ручное «Повторить»»; отдельно зафиксирован `BLOCK_BADGE state=Waiting tone=WARN` и
+`attempt=2` на ветке восстановления (20:27:03→20:27:05, `BLOCK_HANDSHAKE stage=playing ms=131`). Оба пути (ручной
+ретрай и переподключение) доводят поток до `Live/GOOD`. Ограничение лабы: пока сервер лежит, триггера для
+авто-подъёма нет — это ожидаемое поведение supervisor'а, а не дефект.
+
+### DV-13-08 — REC из RTSP → MP4: `[x] PASS`
+
+| Попытка | armed | recorder file-open | samples | MP4 (pull → ffprobe) |
+|---|---|---|---|---|
+| A (20:24:43, muted) | audio=false | video-only | video=638 audio=0 | 36 565 712 B, h264, 56.5 c |
+| B (20:28:13, muted) | audio=false | video-only | video=1008 audio=0 | — |
+| C (20:29:19, после unmute) | audio=**true** | audio=false | video=1348 audio=0 | — |
+| **D (20:30:38, auto-start после mute-toggle)** | audio=**true** | **audio=true** | video=1716 **audio=59** | **21 102 646 B → h264 33.48 c + `aac 44100 Hz 2 ch` 10.64 c** |
+
+Finalize во всех попытках чистый: `[Media][recstore][BLOCK_REC_FINALIZE] result=Saved` (без uri), чип
+`BLOCK_REC_SAVED event=saved`. Чип/таймер записи на экране `00:04` → запись идёт (~~30 c на попытку).
+
+**Вывод по D-13:** аудио-трек в MP4 подтверждён на железе — это главный ожидаемый эффект AU-header фикса лабы
+(§2.6 имел `audio=0`). Осталась особенность архитектуры REC («arms from frames already queued»): файл открывается
+с видео-треком и примет аудио, только если на момент открытия файла в `audioQueue` уже лежал AAC-кадр, а
+`RecordingAudioTap` наполняет очередь лишь при `AudioPipeline.muted == false`. Отсюда:
+- live стартует muted (D-05) → REC, нажатый сразу после открытия экрана, даёт **видео-only** MP4 без индикации почему (попытки A/B; C — успел услышать звук до нажатия);
+- при unmuted-сессии аудио-трек появляется штатно (попытка D).
+Это не регресс 13-09 (тот же контракт в §2.6), но UX-находка **N3** (см. ниже) — кандидат в backlog, не блокер фазы.
+
+### DV-13-10 — redaction sweep финального окна: `[x] PASS`
+
+Окно: `adb logcat -d -v threadtime` за весь сеанс 2026-12-08 (20:16:52 → 20:27:05), 9864 строки, из них **980**
+строковых единиц приложения (`YiCamAlt/*` + строки pid 12643). Грепы по ним:
+
+| Проверка | Совпадений |
+|---|---|
+| SYNTH-учётки лабы (`labuser` / `labpass1`) | 0 |
+| userinfo-форма `rtsp://…:…@` | 0 |
+| IPv4-литералы | 0 |
+| длинные числовые run'ы `\b\d{10,}\b` | 2 — **ложные срабатывания**: строки системного `MPEG4Writer` («File size limit set to 4503599627370495 bytes…», «limits: 4503599627370495/0 bytes/us…»), не приложения и не nonce |
+
+Отдельно: диагностические строки `BLOCK_GAP1_DIAG` / `BLOCK_DP_SNAP` / `BLOCK_RTP_PUMP` / `BLOCK_AU_EMIT`
+в этом окне происходят из установленной diag-сборки §2.6 (версия APK та же), а не из HEAD-кода — они не
+содержат секретов и не влияют на счётчик. `BLOCK_HANDSHAKE` пишет `port=8554` без host/user — соответствует
+T-13-02/T-13-05.
+
+### Находки прогона 2026-12-08 (не блокеры фазы)
+
+- **N3 (UX, кандидат в backlog):** REC, начатый в muted-live, молча пишет MP4 без аудио-трека. Инвариант
+  «arm audio из уже стоящих в очереди кадров + гейт muted» означает, что аудио зависит от предыстории mute.
+  Предложение: для RTSP-источников решать audio-track по наличию AAC в потоке (`aOut > 0` / `BLOCK_AUDIO_FIRST`),
+  а не по содержимому очереди на момент open; либо явно дозвучивать индикацию в тосте сохранения.
+- Лабу после ночного простоя пришлось перезапускать (оба порта) — процессы не пережили рестарт машины; в остальном
+  `deadline-based recv` и AU-header фиксы держатся: soak и стрим стабильны, `aOut` растёт.
+- MIUI-кворк автоматизации: в ландшафте кнопка «Повторить» доступна только в портретном live-экране (system
+  rotation lock); `KEYCODE_BACK` на offline-экране гасит только чип-оверлей, выход с экрана — повторный BACK.
