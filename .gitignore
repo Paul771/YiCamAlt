@@ -57,3 +57,6 @@ keystore.properties
 
 # Phase 13 UAT lab RTSP server artifacts (local only)
 .rtsp-lab/
+
+# Local release artifacts (published to GitHub Releases)
+dist/
