@@ -21,7 +21,7 @@ Milestone v1.1 «Управление камерой и медиа» довод�
 - [x] **Phase 10: Grid 2×2 (мультикамерный обзор)** - До 4 камер одновременно, caps-probe деградация, одна активная аудио-плитка; Robolectric-тесты ViewModel (completed 2026-12-02)
 - [ ] **Phase 11: Командный канал (RE) + PTZ и настройки камеры** - Один mitm/pcap/dex-захват → PTZ-джойстик и IR/LED по реальному протоколу; `v8/device/control` подтверждается или удаляется
 - [ ] **Phase 12: Talk-back (двусторонний звук)** - Push-to-talk half-duplex с приглушением downlink, RECORD_AUDIO flow; потребляет захват Phase 11
-- [ ] **Phase 13: RTSP-источники (вариант A)** - RTSP-камеры как новый CameraLink: отдельная таблица rtsp_sources + Migration(3,4), live/снапшот/плитки grid
+- [x] **Phase 13: RTSP-источники (вариант A)** - RTSP-камеры как новый CameraLink: отдельная таблица rtsp_sources + Migration(3,4), live/снапшот/плитки grid; Mi 9 UAT PASS (completed 2026-12-08)
 - [ ] **Phase 14: Телефон как камера (вариант B, optional)** - Встроенный режим «камера» на старом телефоне публикует RTSP, потребляемый Phase 13; запускается только если спрос остался
 
 ## Phase Details
@@ -192,7 +192,7 @@ Plans:
   3. RTSP-источники переживают refresh облачных камер и logout/login — отдельная таблица Room, неразрушающая миграция
   4. RTSP-камера делает снапшоты и участвует в grid; неподдерживаемые для неё возможности (PTZ, архив, talk-back) дают понятный отказ вместо сломанного экрана
 
-**Plans**: 9 plans (6 executed + 3 gap-closure planned 2026-12-06)
+**Plans**: 9/9 plans complete (2026-12-08; gap-closure 13-07..13-09 closed GAP-1 before the UAT checkpoint)
 
 Plans:
 **Wave 1**
@@ -217,7 +217,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion; blocking device checkpoint)*
 
-- [ ] 13-06-PLAN.md — GRACE docs sync (M-RTSP-LINK/M-RTSP-SOURCES, V-M-RTSP-*) + full :app:testDebugUnitTest :app:assembleDebug gate + `13-DEVICE-VERIFICATION.md` DV-13-01…10 Mi 9 UAT (RTSP-01…04)
+- [x] 13-06-PLAN.md — GRACE docs sync (M-RTSP-LINK/M-RTSP-SOURCES, V-M-RTSP-*) + full :app:testDebugUnitTest :app:assembleDebug gate + `13-DEVICE-VERIFICATION.md` DV-13-01…10 Mi 9 UAT (RTSP-01…04)
 
 **Wave 7** *(gap closure — GAP-1 from 13-DEVICE-VERIFICATION.md §2.5)*
 
@@ -263,7 +263,7 @@ Plans:
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 13. RTSP-источники (вариант A) | v1.1 | 8/9 | In Progress|  |
+| 13. RTSP-источники (вариант A) | v1.1 | 9/9 | Complete   | 2026-12-08 |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
 ## Coverage

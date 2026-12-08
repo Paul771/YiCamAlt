@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-09-PLAN.md
-last_updated: "2026-12-08T17:45:00.000Z"
+stopped_at: Completed 13-06-PLAN.md (phase 13 close-out)
+last_updated: "2026-12-08T17:44:53.506Z"
 last_activity: 2026-12-08
 progress:
   total_phases: 7
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 27
-  completed_plans: 26
-  percent: 74
+  completed_plans: 27
+  percent: 86
 ---
 
 # Project State
@@ -21,16 +21,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-28)
 
 **Core value:** Открыть приложение → увидеть свои камеры → смотреть живое видео с любой из них, из любой сети, без подписки.
-**Current focus:** Phase 13 — rtsp-a
+**Current focus:** Phase 13 — rtsp-a — COMPLETE (next: Phase 11 / Phase 12 / optional Phase 14 decision)
 
 ## Current Position
 
-Phase: 13 (rtsp-a) — EXECUTING
-Plan: 8 of 9
-Status: Ready to execute (13-06 phase close-out)
+Phase: 13 (rtsp-a) — COMPLETE (RTSP transport delivered, GAP-1 closed, Mi 9 UAT PASS)
+Plan: 9 of 9
+Status: Phase closed — 13-06 close-out committed (SUMMARY + ROADMAP/STATE finalization)
 Last activity: 2026-12-08
 
-Progress: [█████████░] 93%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -69,6 +69,7 @@ Progress: [█████████░] 93%
 | Phase 13 P07 | 2h 31m | 3 tasks | 5 files |
 | Phase 13 P08 | 3h 15m | 3 tasks | 6 files |
 | Phase 13 P09 | ~25m (resume leg) | 4 tasks | 3 files |
+| Phase 13 P06 | 4h + 4d device | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -118,14 +119,21 @@ CameraListViewModelTest merge suites ride an open-class repository flow-double i
 - [Phase 13]: [Phase 13]: 13-07 GAP-1 matrix (TEST-ONLY): aggregation arm confirmed WIDER than plan calibration — same-ts multi-NAL single-packet groups abandon too (not only marker-less runs), so 13-08 must accumulate same-ts packets into one AU; audio loss has TWO causes (ch1 RTCP-gate swallow + depacketizeAac rejects sizelength=16 headers outright); awaitKeepaliveAnswer split-answer observed benign at this seam.
 - [Phase 13]: 13-08 GAP-1 fix (GREEN inversion of the 13-07 matrix): AU-boundary rule is now marker OR payload-ts-change close with same-ts accumulation (pre-IDR SPS/PPS attach forward; abandon only for same-ts FU-A restarts / incomplete chains crossing ts); depacketizeAac byte-aligned RFC 3640 header iteration accepts lab sl=16/il=3; audio-ch1 row re-pinned as SETUP-channel-authority drop+count (no pt-first reorder, lab quirk fixed at source in 13-09). — 13-08 GAP-1 fix (GREEN inversion of the 13-07 matrix): AU-boundary rule is now marker OR payload-ts-change close with same-ts accumulation (pre-IDR SPS/PPS attach forward; abandon only for same-ts FU-A restarts / incomplete chains crossing ts); depacketizeAac byte-aligned RFC 3640 header iteration accepts lab sl=16/il=3; audio-ch1 row re-pinned as SETUP-channel-authority drop+count (no pt-first reorder, lab quirk fixed at source in 13-09).
 
+- [Phase 13]: 13-06 close-out — Phase 13 accepted on lab-device evidence: GRACE docs current (M-RTSP-LINK/M-RTSP-SOURCES + 10 CrossLinks + V-M-RTSP-*), full gate 100 suites / 1289 tests / 0 failures, DV-13-01..08 + DV-13-10 PASS on Mi 9, DV-13-09 N/A (no H.265 source). Deliverable is the RTSP transport itself: in-house client, encrypted add flow, separate DB/prefs survival, live/grid/snapshot/REC through the unchanged pipeline, clear refusal shapes.
+- [Phase 13]: Backlog N3 (not a blocker) — REC armed on a muted live writes a video-only MP4 (Mp4Recorder opens the audio track from frames already queued; RecordingAudioTap is muted-gated; live starts muted per D-05). Decide the audio track from stream AAC presence (aOut>0 / BLOCK_AUDIO_FIRST) or surface the omission in the saved chip.
+
+- [Lab] `.rtsp-lab/` (gitignored, never committed): two servers — :8554 digest MD5 qop=auth (`--auth labuser …`) and :8555 anonymous; launch `python -B rtsp_lab_server.py` from `.rtsp-lab/`. Processes do NOT survive a machine reboot — relaunch both ports before any device session. Wire format must be RFC 3640 (12-byte RTP header + AU headers sl=16/il=3); the deadline-based recv loop is load-bearing for soak stability. MIUI automation notes (portal rotation lock, KEYCODE_BACK, keyboard offset) live in 13-DEVICE-VERIFICATION.md §2.7/§2.8.
+
 ### Pending Todos
 
-None yet.
+- N3 backlog: REC-on-muted-live audio-track decision (see Decisions, Phase 13 close-out row)
+- Optional: add an H.265-only stream to the lab so DV-13-09 can leave N/A; first real Dahua/Reolink camera on the LAN should re-run DV-13-01/02/07 against vendor quirks
 
 ### Blockers/Concerns
 
 - Phases 11 и 12 требуют `/gsd-plan-phase --research-phase` — захват командного канала (mitm/pcap/dex) главный риск milestone
-- Phase 13 — lite research (спайк клиента на входе в фазу); Phase 14 — research-phase, если запускается; Phases 8-10 — standard patterns, research не нужен
+- Phase 13 device-риск снят: транспорт подтверждён на Mi 9; остаточный риск — все device-вердикты получены на purpose-built лабе (digest MD5 qop=auth, TCP-interleaved H.264+AAC), реальная вендорская камера (Dahua/Reolink) ещё не пробовалась
+- Phase 14 (optional) — research-phase, если запускается; решение пользователя после Phase 13
 - Верификация только на физическом Mi 9 по USB (эмулятор недоступен) — device-итерации медленные
 - MediaMuxer формат сэмплов (Annex-B vs AVCC) на Mi 9 не решён — первая device-задача Phase 8
 
@@ -141,10 +149,11 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-06T15:33:22.301Z
-Stopped at: Completed 13-08-PLAN.md
+Last session: 2026-12-08T17:44:48.291Z
+Stopped at: Completed 13-06-PLAN.md (phase 13 close-out)
 Resume file: None
 
 ## Operator Next Steps
 
-- `/gsd-plan-phase 8`
+- Phase 13 закрыта — выбрать следующее: `/gsd-plan-phase 11` (PTZ/настройки, нужен RE-захват), `/gsd-plan-phase 12` (talk-back, потребляет захват 11) или решение по optional Phase 14
+- Триаж N3 в backlog до старта Phase 14
