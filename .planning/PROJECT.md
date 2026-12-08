@@ -26,34 +26,43 @@
 - ✓ Лента событий `/v2/alert/list`: превью, клипы, фильтры, 5-минутный гейт, офлайн-кэш — v1.0, Phase 5
 - ✓ Подписанный релиз 1.0.2/10002 (v2/v3, 8 vendor libs, debuggable=false), проверен на Mi 9 — v1.0, Phase 6
 
-### Active (Milestone v1.1)
+### Validated (Milestone v1.1 — shipped 2026-12-08, релиз 1.1.0)
 
-- PTZ-управление поворотной камерой (джойстик pan/tilt) и настройки камеры (IR-подсветка и др.) — mitm-реверс эндпоинтов; модельный слой `M-CAMERA-CMD` уже готов
-- Talk-back: двусторонний аудиоканал (говорить в камеру)
-- Запись live-стрима в MP4-файл
-- Grid 2×2: мультикамерный вид
-- Уведомления о новых событиях (локальный polling облачной ленты, без vendor-push)
-- Старый телефон как камера: RTSP-источники как новый `CameraLink` (вариант A); встроенный режим «камера» на старом телефоне (вариант B) — опционально отдельной фазой
-- Техдолг: `EventMediaFiles.wipeAll` (результат deleteRecursively), чистка веток `gsd/phase-1..6`, Robolectric для ViewModel-тестов
+- ✓ Запись live в MP4 через MediaStore (Movies/YiCamAlt), переживает reset декодера и HD↔SD — Phase 8
+- ✓ Локальные уведомления о событиях: WorkManager ≥15 мин, per-camera тумблеры, тихие часы, MIUI-онбординг, deep-link на «События» — Phase 9
+- ✓ Grid 2×2 с caps-пробами устройства, handoff без ALREADY_OPEN, одна активная аудио-плитка — Phase 10
+- ✓ PTZ-джойстик и IR/LED по захваченному реальному каналу — Phase 11
+- ✓ Talk-back half-duplex PTT с приглушением downlink и RECORD_AUDIO flow — Phase 12
+- ✓ RTSP-источники как новый CameraLink: собственный протокольный стек (digest, SDP, RTP), изолированное хранилище, add-форма с probe, единый список, live/grid/snapshot/REC — Phase 13
 
-## Current Milestone: v1.1 Управление камерой и медиа
+### Backlog (следующий милстоун)
+
+- Phase 14 «Телефон как камера» (вариант B, PHCAM-01) — deferred 2026-12-08: варианта A достаточно, спрос не подтверждён
+- N3: REC при mute пишет видео-only MP4 без подсказки в UI
+- N4: клавиши ИК/PTZ-опций в live молча не реагируют вместо toast-отказа (D-12)
+- RTSP на реальной камере (Dahua/Reolink/ONVIF) — все device-вердикты сняты на лабораторном сервере
+- v2-идеи: PTZ-пресеты/патруль, PTZ auto-tracking, квоты записей, ONVIF-дискавери, AC-признак в MP4
+
+## Milestone History
+
+- **v1.0 MVP** — 2026-11-21, релиз 1.0.2 (см. milestones/v1.0-ROADMAP.md)
+- **v1.1 Управление камерой и медиа** — 2026-12-08, релиз 1.1.0 (см. milestones/v1.1-ROADMAP.md)
+
+<details>
+<summary>v1.1 (закрыт) — исходная формулировка</summary>
 
 **Goal:** Довести YiCamAlt до полноценной замены официального приложения — управление поворотной камерой, двусторонний звук, запись видео, мультикамерный обзор с уведомлениями — и открыть новый класс источников: старый телефон как камера (RTSP).
 
-**Target features:**
-- PTZ и настройки камеры (mitm-реверс эндпоинтов)
-- Talk-back (двусторонний звук)
-- Запись live в MP4
-- Grid 2×2 + уведомления о событиях
-- Телефон как камера: RTSP-источники (вариант A), режим «камера» (вариант B — опционально)
+**Target features:** PTZ и настройки камеры; talk-back; запись live в MP4; grid 2×2 + уведомления; RTSP-источники (вариант A) и опционально режим «камера» (вариант B).
+</details>
 
 ### Current State
 
-Shipped v1.0 MVP (2026-11-21): 7 phases, 75 plans, 1111 unit tests / 0 failures,
-UAT фаз 2–6 закрыты на физическом Xiaomi Mi 9, security audit всех фаз `threats_open: 0`.
-Signed release v1.0.2 / versionCode 10002. Известный техдолг см. в
-`milestones/v1.0-MILESTONE-AUDIT.md` и STATE.md `## Deferred Items` (6 требований с оговорками,
-одной отложенный пункт `EventMediaFiles.wipeAll`).
+Shipped v1.1 «Управление камерой и медиа» (2026-12-08): 6 фаз (8–13), 27 планов, 1304 unit-теста
+(гейт зелёный, кроме двух известных Windows-флейков), Mi 9 UAT по всем фазам (38 критериев PASS + 1 N/A).
+Подписанный релиз **1.1.0 / versionCode 10100** — установлен на Mi 9, APK опубликован на GitHub Releases.
+Phase 14 (телефон-камера) отложена в backlog; открытые пункты N3/N4 и проверка на реальной RTSP-камере
+перенесены в следующий милстоун.
 
 ### Out of Scope
 

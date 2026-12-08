@@ -28,3 +28,28 @@
 - Release tooling and v1.0.1 bump shipped with a version-aware APK checker and adaptive launcher icon; physical device regression remains at a blocking human checkpoint
 
 ---
+
+## v1.1 Управление камерой и медиа (Shipped: 2026-12-08)
+
+> Closeout type: `milestone_close`. Milestone audit: выполнен предрелизный UAT-аудит —
+> 0 outstanding UAT-пунктов, все VERIFICATION `passed`. Одно требование отложено
+> (PHCAM-01, Phase 14 — решение пользователя 2026-12-08).
+
+**Phases completed:** 6 phases (8–13), 27 plans
+
+**Key accomplishments:**
+
+- MP4-запись live через MediaStore: переживает reset декодера и HD↔SD, 28-минутные сессии без queue-overflow, пассивный tap не влияет на live
+- Локальные уведомления о событиях без vendor-push: WorkManager-поллинг ≥15 мин, per-camera тумблеры, тихие часы с watermark-advance, MIUI-онбординг, deep-link на вкладку «События»
+- Grid 2×2 с caps-пробами устройства, handoff без ALREADY_OPEN и правилом одной активной аудио-плитки
+- PTZ-джойстик и IR/LED-настройки по реальному захваченному каналу (in-session IOCTRL)
+- Half-duplex talk-back (PTT) с приглушением downlink и полным RECORD_AUDIO flow
+- RTSP-источники как новый CameraLink: собственный Kotlin-стек (DigestAuth RFC 7616, SDP, RTP H.264/AAC, TCP-interleaved), изолированное хранилище без destructive fallback, add-форма с обязательным probe, единый список с бейджем, live/grid/snapshot/REC и отказы D-11/D-12
+
+**Defects found & fixed in-milestone:** GAP-1 (RTSP live не доходил до Streaming — AU-агрегация депакетизатора + дефект lab-стенда), закрыт планами 13-07/13-08 и подтверждён на Mi 9.
+
+**Debt / backlog at close:** N3 (REC при mute → видео-only MP4), N4 (молчаливые клавиши ИК/PTZ вместо toast), реальная RTSP-камера не проверена (все device-вердикты на лабе), PHCAM-01 отложено.
+
+**Release:** 1.1.0 / versionCode 10100, тег `v1.1`, APK на GitHub Releases.
+
+---
