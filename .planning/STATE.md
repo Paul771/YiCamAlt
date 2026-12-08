@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: Управление камерой и медиа
 status: executing
-stopped_at: Completed 13-08-PLAN.md
-last_updated: "2026-12-06T15:33:22.317Z"
-last_activity: 2026-12-06
+stopped_at: Completed 13-09-PLAN.md
+last_updated: "2026-12-08T17:45:00.000Z"
+last_activity: 2026-12-08
 progress:
   total_phases: 7
   completed_phases: 5
   total_plans: 27
-  completed_plans: 25
-  percent: 71
+  completed_plans: 26
+  percent: 74
 ---
 
 # Project State
@@ -26,9 +26,9 @@ See: .planning/PROJECT.md (updated 2026-11-28)
 ## Current Position
 
 Phase: 13 (rtsp-a) — EXECUTING
-Plan: 3 of 9
-Status: Ready to execute
-Last activity: 2026-12-06
+Plan: 8 of 9
+Status: Ready to execute (13-06 phase close-out)
+Last activity: 2026-12-08
 
 Progress: [█████████░] 93%
 
@@ -63,12 +63,12 @@ Progress: [█████████░] 93%
 | Phase 11 P01 | 5 min | 3 tasks | 3 files |
 | Phase 13 P01 | 1h 43m | 3 tasks | 7 files |
 | Phase 13 P02 | 40min | 2 tasks | 5 files |
-| Phase 13 P02 | 40min | 2 tasks | 5 files |
 | Phase 13 P03 | 21min | 2 tasks | 9 files |
 | Phase 13 PP04 | 47min | 3 tasks | 23 files |
 | Phase 13 P05 | 35min | 2 tasks | 9 files |
 | Phase 13 P07 | 2h 31m | 3 tasks | 5 files |
 | Phase 13 P08 | 3h 15m | 3 tasks | 6 files |
+| Phase 13 P09 | ~25m (resume leg) | 4 tasks | 3 files |
 
 ## Accumulated Context
 

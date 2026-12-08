@@ -229,7 +229,7 @@ Plans:
 
 **Wave 9** *(blocked on 13-08; device checkpoint)*
 
-- [ ] 13-09-PLAN.md — Device re-UAT: lab server digest-auth mode (wrong-password negative), rebuild/deploy APK, DV-13-01…08 drills via adb filled into 13-DEVICE-VERIFICATION.md, verification-plan.xml gap-fix evidence, human sign-off checkpoint
+- [x] 13-09-PLAN.md — Device re-UAT: lab server digest-auth mode (wrong-password negative), rebuild/deploy APK, DV-13-01…08 drills via adb filled into 13-DEVICE-VERIFICATION.md, verification-plan.xml gap-fix evidence, human sign-off checkpoint
 
 **UI hint**: yes
 
@@ -263,7 +263,7 @@ Plans:
 | 10. Grid 2×2 (мультикамерный обзор) | v1.1 | 0/3 | Planned | - |
 | 11. Командный канал (RE) + PTZ и настройки камеры | v1.1 | 3/3 | Complete | 2026-12-03 |
 | 12. Talk-back (двусторонний звук) | v1.1 | 3/3 | Complete | 2026-12-03 |
-| 13. RTSP-источники (вариант A) | v1.1 | 7/9 | In Progress|  |
+| 13. RTSP-источники (вариант A) | v1.1 | 8/9 | In Progress|  |
 | 14. Телефон как камера (вариант B, optional) | v1.1 | 0/TBD | Not started | - |
 
 ## Coverage
